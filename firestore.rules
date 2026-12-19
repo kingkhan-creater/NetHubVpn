@@ -1,0 +1,528 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- GLOBAL HELPERS ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isAdmin() {
+      return isSignedIn() &&
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid));
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidTimestamp(ts) {
+      return ts is timestamp && ts <= request.time;
+    }
+
+    // --- ENTITY VALIDATION HELPERS ---
+
+    function isValidProviderProfile(data, userId) {
+      return data.userId == userId &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 100 &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 200 &&
+        data.country is string && data.country.size() >= 2 && data.country.size() <= 80 &&
+        data.role in ['PROVIDER', 'ADMIN', 'SUPPORT'] &&
+        data.accountStatus in ['ACTIVE', 'SUSPENDED', 'DELETION_REQUESTED'] &&
+        data.referralCode is string && data.referralCode.size() >= 4 && data.referralCode.size() <= 32 &&
+        data.ageConfirmed is bool &&
+        data.emailVerified is bool &&
+        data.deletionRequested is bool &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidProviderConsent(data, userId) {
+      return data.userId == userId &&
+        data.deviceId is string && data.deviceId.size() >= 1 && data.deviceId.size() <= 128 &&
+        data.policyVersion is string && data.policyVersion.size() >= 1 && data.policyVersion.size() <= 32 &&
+        data.termsAccepted is bool &&
+        data.privacyAccepted is bool &&
+        data.aupAccepted is bool &&
+        data.sharingConsentAccepted is bool &&
+        data.revoked is bool &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidSharingConfig(data, userId) {
+      return data.userId == userId &&
+        data.sharingEnabled is bool &&
+        data.dailyCapMb is int && data.dailyCapMb >= 50 && data.dailyCapMb <= 100000 &&
+        data.weeklyCapMb is int && data.weeklyCapMb >= 100 && data.weeklyCapMb <= 500000 &&
+        data.monthlyCapMb is int && data.monthlyCapMb >= 200 && data.monthlyCapMb <= 2000000 &&
+        data.maxBandwidthMbps is int && data.maxBandwidthMbps >= 1 && data.maxBandwidthMbps <= 500 &&
+        data.wifiOnly is bool &&
+        data.mobileDataAllowed is bool &&
+        data.chargingOnly is bool &&
+        data.pauseOnLowBattery is bool &&
+        data.pauseOnCapReached is bool &&
+        data.allowedStartHour is int && data.allowedStartHour >= 0 && data.allowedStartHour <= 23 &&
+        data.allowedEndHour is int && data.allowedEndHour >= 0 && data.allowedEndHour <= 23 &&
+        data.sessionStatus in ['OFF', 'STARTING', 'ACTIVE', 'PAUSED', 'ERROR'] &&
+        data.consentVersion is string && data.consentVersion.size() <= 32 &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidProviderDevice(data, userId) {
+      return data.userId == userId &&
+        data.deviceName is string && data.deviceName.size() >= 1 && data.deviceName.size() <= 100 &&
+        data.connectionState in ['ONLINE', 'PAUSED', 'OFFLINE', 'REVOKED'] &&
+        data.agentVersion is string && data.agentVersion.size() >= 1 && data.agentVersion.size() <= 40 &&
+        data.osVersion is string && data.osVersion.size() >= 1 && data.osVersion.size() <= 40 &&
+        data.appVersion is string && data.appVersion.size() >= 1 && data.appVersion.size() <= 40 &&
+        data.networkType is string && data.networkType.size() >= 1 && data.networkType.size() <= 40 &&
+        data.healthStatus in ['HEALTHY', 'CONSTRAINED', 'DEGRADED', 'REVOKED'] &&
+        data.deviceCapMb is int && data.deviceCapMb >= 50 && data.deviceCapMb <= 2000000 &&
+        data.todayBytes is int && data.todayBytes >= 0 &&
+        data.totalBytes is int && data.totalBytes >= 0 &&
+        data.revoked is bool &&
+        isValidTimestamp(data.lastHeartbeatAt) &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidUsageSession(data, userId) {
+      return data.userId == userId &&
+        data.deviceId is string && data.deviceId.size() >= 1 && data.deviceId.size() <= 128 &&
+        data.ingressBytes is int && data.ingressBytes >= 0 &&
+        data.egressBytes is int && data.egressBytes >= 0 &&
+        data.totalBytes is int && data.totalBytes >= 0 &&
+        data.estimatedCredits is int && data.estimatedCredits >= 0 &&
+        data.settledCredits is int && data.settledCredits >= 0 &&
+        data.settlementStatus in ['ESTIMATED', 'SETTLED'] &&
+        data.networkType is string && data.networkType.size() >= 1 && data.networkType.size() <= 40 &&
+        data.dayKey is string && data.dayKey.size() == 10 &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidWalletSummary(data, userId) {
+      return data.userId == userId &&
+        data.creditsBalance is int && data.creditsBalance >= 0 &&
+        data.pendingCredits is int && data.pendingCredits >= 0 &&
+        data.cashBalanceMinorUnits is int && data.cashBalanceMinorUnits >= 0 &&
+        data.currency is string && data.currency.size() == 3 &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidLedgerTransaction(data, userId) {
+      return data.userId == userId &&
+        data.entryType in ['CREDIT_REWARD', 'CASH_SETTLEMENT', 'PAYOUT_DEBIT', 'REVERSAL'] &&
+        data.assetType in ['CREDITS', 'CASH'] &&
+        data.amountUnits is int &&
+        data.status in ['PENDING', 'SETTLED', 'FAILED'] &&
+        data.referenceId is string && data.referenceId.size() >= 1 && data.referenceId.size() <= 128 &&
+        data.reason is string && data.reason.size() >= 1 && data.reason.size() <= 240 &&
+        isValidTimestamp(data.createdAt);
+    }
+
+    function isValidPayoutRequest(data, userId) {
+      return data.userId == userId &&
+        data.idempotencyKey is string && data.idempotencyKey.size() >= 8 && data.idempotencyKey.size() <= 128 &&
+        data.methodType is string && data.methodType.size() >= 2 && data.methodType.size() <= 50 &&
+        data.maskedDestination is string && data.maskedDestination.size() >= 3 && data.maskedDestination.size() <= 80 &&
+        data.amountMinorUnits is int && data.amountMinorUnits > 0 &&
+        data.feeMinorUnits is int && data.feeMinorUnits >= 0 &&
+        data.netAmountMinorUnits is int && data.netAmountMinorUnits > 0 &&
+        data.currency is string && data.currency.size() == 3 &&
+        data.status in ['PENDING_REVIEW', 'APPROVED', 'PAID', 'REJECTED', 'FAILED'] &&
+        data.mode == 'MANUAL_REVIEW_SANDBOX' &&
+        (!('failureReason' in data) || (data.failureReason is string && data.failureReason.size() <= 300)) &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidNotification(data, userId) {
+      return data.userId == userId &&
+        data.category is string && data.category.size() >= 2 && data.category.size() <= 50 &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 120 &&
+        data.body is string && data.body.size() >= 1 && data.body.size() <= 500 &&
+        data.read is bool &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidSupportTicket(data, userId) {
+      return data.userId == userId &&
+        data.category is string && data.category.size() >= 2 && data.category.size() <= 60 &&
+        data.subject is string && data.subject.size() >= 3 && data.subject.size() <= 140 &&
+        data.description is string && data.description.size() >= 5 && data.description.size() <= 2000 &&
+        (!('attachmentLabel' in data) || (data.attachmentLabel is string && data.attachmentLabel.size() <= 200)) &&
+        data.status in ['OPEN', 'IN_REVIEW', 'RESOLVED'] &&
+        data.abuseReport is bool &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidSecurityEvent(data, userId) {
+      return data.userId == userId &&
+        data.eventType is string && data.eventType.size() >= 2 && data.eventType.size() <= 60 &&
+        data.summary is string && data.summary.size() >= 3 && data.summary.size() <= 300 &&
+        data.deviceId is string && data.deviceId.size() >= 1 && data.deviceId.size() <= 128 &&
+        isValidTimestamp(data.createdAt);
+    }
+
+    function isValidReferralRecord(data, userId) {
+      return data.userId == userId &&
+        data.referredLabel is string && data.referredLabel.size() >= 2 && data.referredLabel.size() <= 80 &&
+        data.status in ['PENDING', 'QUALIFIED', 'REJECTED'] &&
+        data.rewardCredits is int && data.rewardCredits >= 0 &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidSystemConfig(data) {
+      return data.minWithdrawalMinorUnits is int && data.minWithdrawalMinorUnits >= 100 &&
+        data.payoutFeeMinorUnits is int && data.payoutFeeMinorUnits >= 0 &&
+        data.currency is string && data.currency.size() == 3 &&
+        data.creditRateNote is string && data.creditRateNote.size() >= 5 && data.creditRateNote.size() <= 300 &&
+        data.latestPolicyVersion is string && data.latestPolicyVersion.size() >= 1 && data.latestPolicyVersion.size() <= 32 &&
+        data.maintenanceMode is bool &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    // --- ADMINS COLLECTION ---
+    match /admins/{adminId} {
+      allow get: if isSignedIn() && request.auth.uid == adminId;
+      allow list, write: if false;
+    }
+
+    // --- PUBLIC SYSTEM CONFIG ---
+    match /systemConfig/{configId} {
+      allow get: if isSignedIn() && isValidId(configId);
+      allow list: if isSignedIn();
+      allow create, update: if isAdmin() && isValidId(configId) && isValidSystemConfig(incoming());
+      allow delete: if false;
+    }
+
+    // --- USER-SCOPED PROVIDER DOCUMENTS ---
+    match /users/{userId} {
+      allow get: if (isOwner(userId) || isAdmin()) && isValidId(userId);
+      allow list: if isAdmin();
+
+      allow create: if isOwner(userId) && isValidId(userId) &&
+        isValidProviderProfile(incoming(), userId) &&
+        incoming().keys().hasAll([
+          'userId', 'displayName', 'email', 'country', 'role', 'accountStatus',
+          'referralCode', 'ageConfirmed', 'emailVerified', 'deletionRequested', 'createdAt', 'updatedAt'
+        ]) &&
+        incoming().keys().hasOnly([
+          'userId', 'displayName', 'email', 'country', 'role', 'accountStatus',
+          'referralCode', 'ageConfirmed', 'emailVerified', 'deletionRequested', 'createdAt', 'updatedAt'
+        ]) &&
+        incoming().role == 'PROVIDER' &&
+        incoming().accountStatus == 'ACTIVE' &&
+        incoming().deletionRequested == false;
+
+      allow update: if isSignedIn() && isValidId(userId) &&
+        isValidProviderProfile(incoming(), userId) &&
+        incoming().userId == existing().userId &&
+        incoming().createdAt == existing().createdAt && (
+          isAdmin() ||
+          (isOwner(userId) &&
+            incoming().role == existing().role &&
+            incoming().referralCode == existing().referralCode &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'displayName', 'country', 'emailVerified', 'deletionRequested', 'accountStatus', 'updatedAt'
+            ]))
+        );
+
+      allow delete: if false;
+
+      // Consents
+      match /consents/{consentId} {
+        allow get: if (isOwner(userId) || isAdmin()) && isValidId(consentId);
+        allow list: if isOwner(userId) || isAdmin();
+
+        allow create: if isOwner(userId) && isValidId(consentId) &&
+          isValidProviderConsent(incoming(), userId) &&
+          incoming().keys().hasAll([
+            'userId', 'deviceId', 'policyVersion', 'termsAccepted', 'privacyAccepted',
+            'aupAccepted', 'sharingConsentAccepted', 'revoked', 'createdAt', 'updatedAt'
+          ]) &&
+          incoming().keys().hasOnly([
+            'userId', 'deviceId', 'policyVersion', 'termsAccepted', 'privacyAccepted',
+            'aupAccepted', 'sharingConsentAccepted', 'revoked', 'createdAt', 'updatedAt'
+          ]);
+
+        allow update: if isSignedIn() && isValidId(consentId) &&
+          isValidProviderConsent(incoming(), userId) &&
+          incoming().userId == existing().userId &&
+          incoming().createdAt == existing().createdAt && (
+            isAdmin() ||
+            (isOwner(userId) &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['revoked', 'updatedAt']))
+          );
+
+        allow delete: if false;
+      }
+
+      // Sharing Config
+      match /sharingConfigs/{configId} {
+        allow get: if (isOwner(userId) || isAdmin()) && isValidId(configId);
+        allow list: if isOwner(userId) || isAdmin();
+
+        allow create: if isOwner(userId) && isValidId(configId) &&
+          isValidSharingConfig(incoming(), userId) &&
+          incoming().keys().hasAll([
+            'userId', 'sharingEnabled', 'dailyCapMb', 'weeklyCapMb', 'monthlyCapMb',
+            'maxBandwidthMbps', 'wifiOnly', 'mobileDataAllowed', 'chargingOnly',
+            'pauseOnLowBattery', 'pauseOnCapReached', 'allowedStartHour', 'allowedEndHour',
+            'sessionStatus', 'consentVersion', 'createdAt', 'updatedAt'
+          ]) &&
+          incoming().keys().hasOnly([
+            'userId', 'sharingEnabled', 'dailyCapMb', 'weeklyCapMb', 'monthlyCapMb',
+            'maxBandwidthMbps', 'wifiOnly', 'mobileDataAllowed', 'chargingOnly',
+            'pauseOnLowBattery', 'pauseOnCapReached', 'allowedStartHour', 'allowedEndHour',
+            'sessionStatus', 'consentVersion', 'createdAt', 'updatedAt'
+          ]) &&
+          incoming().sharingEnabled == false &&
+          incoming().sessionStatus == 'OFF';
+
+        allow update: if isSignedIn() && isValidId(configId) &&
+          isValidSharingConfig(incoming(), userId) &&
+          incoming().userId == existing().userId &&
+          incoming().createdAt == existing().createdAt && (
+            isAdmin() ||
+            (isOwner(userId) &&
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'sharingEnabled', 'dailyCapMb', 'weeklyCapMb', 'monthlyCapMb',
+                'maxBandwidthMbps', 'wifiOnly', 'mobileDataAllowed', 'chargingOnly',
+                'pauseOnLowBattery', 'pauseOnCapReached', 'allowedStartHour', 'allowedEndHour',
+                'sessionStatus', 'consentVersion', 'updatedAt'
+              ]))
+          );
+
+        allow delete: if false;
+      }
+
+      // Devices
+      match /devices/{deviceId} {
+        allow get: if (isOwner(userId) || isAdmin()) && isValidId(deviceId);
+        allow list: if isOwner(userId) || isAdmin();
+
+        allow create: if isOwner(userId) && isValidId(deviceId) &&
+          isValidProviderDevice(incoming(), userId) &&
+          incoming().keys().hasAll([
+            'userId', 'deviceName', 'connectionState', 'agentVersion', 'osVersion',
+            'appVersion', 'networkType', 'healthStatus', 'deviceCapMb', 'todayBytes',
+            'totalBytes', 'revoked', 'lastHeartbeatAt', 'createdAt', 'updatedAt'
+          ]) &&
+          incoming().keys().hasOnly([
+            'userId', 'deviceName', 'connectionState', 'agentVersion', 'osVersion',
+            'appVersion', 'networkType', 'healthStatus', 'deviceCapMb', 'todayBytes',
+            'totalBytes', 'revoked', 'lastHeartbeatAt', 'createdAt', 'updatedAt'
+          ]) &&
+          incoming().todayBytes == 0 &&
+          incoming().totalBytes == 0;
+
+        allow update: if isSignedIn() && isValidId(deviceId) &&
+          isValidProviderDevice(incoming(), userId) &&
+          incoming().userId == existing().userId &&
+          incoming().createdAt == existing().createdAt && (
+            isAdmin() ||
+            (isOwner(userId) &&
+              !(existing().revoked == true) &&
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'deviceName', 'connectionState', 'agentVersion', 'osVersion', 'appVersion',
+                'networkType', 'healthStatus', 'deviceCapMb', 'todayBytes', 'totalBytes',
+                'revoked', 'lastHeartbeatAt', 'updatedAt'
+              ]))
+          );
+
+        allow delete: if isOwner(userId) && isValidId(deviceId);
+      }
+
+      // Usage Sessions
+      match /usageSessions/{sessionId} {
+        allow get: if (isOwner(userId) || isAdmin()) && isValidId(sessionId);
+        allow list: if isOwner(userId) || isAdmin();
+
+        allow create: if isOwner(userId) && isValidId(sessionId) &&
+          isValidUsageSession(incoming(), userId) &&
+          incoming().keys().hasAll([
+            'userId', 'deviceId', 'ingressBytes', 'egressBytes', 'totalBytes',
+            'estimatedCredits', 'settledCredits', 'settlementStatus', 'networkType',
+            'dayKey', 'createdAt', 'updatedAt'
+          ]) &&
+          incoming().keys().hasOnly([
+            'userId', 'deviceId', 'ingressBytes', 'egressBytes', 'totalBytes',
+            'estimatedCredits', 'settledCredits', 'settlementStatus', 'networkType',
+            'dayKey', 'createdAt', 'updatedAt'
+          ]) &&
+          incoming().settlementStatus == 'ESTIMATED' &&
+          incoming().settledCredits == 0;
+
+        allow update: if isSignedIn() && isValidId(sessionId) &&
+          isValidUsageSession(incoming(), userId) &&
+          incoming().userId == existing().userId &&
+          incoming().createdAt == existing().createdAt && (
+            isAdmin() ||
+            (isOwner(userId) &&
+              existing().settlementStatus == 'ESTIMATED' &&
+              incoming().settlementStatus == 'ESTIMATED' &&
+              incoming().settledCredits == 0 &&
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'ingressBytes', 'egressBytes', 'totalBytes', 'estimatedCredits', 'networkType', 'updatedAt'
+              ]))
+          );
+
+        allow delete: if false;
+      }
+
+      // Wallets (balances cannot be inflated by client)
+      match /wallets/{walletId} {
+        allow get: if (isOwner(userId) || isAdmin()) && isValidId(walletId);
+        allow list: if isOwner(userId) || isAdmin();
+
+        allow create: if isOwner(userId) && isValidId(walletId) &&
+          isValidWalletSummary(incoming(), userId) &&
+          incoming().keys().hasAll([
+            'userId', 'creditsBalance', 'pendingCredits', 'cashBalanceMinorUnits',
+            'currency', 'createdAt', 'updatedAt'
+          ]) &&
+          incoming().keys().hasOnly([
+            'userId', 'creditsBalance', 'pendingCredits', 'cashBalanceMinorUnits',
+            'currency', 'createdAt', 'updatedAt'
+          ]) &&
+          incoming().creditsBalance == 0 &&
+          incoming().pendingCredits == 0 &&
+          incoming().cashBalanceMinorUnits == 0;
+
+        allow update: if isAdmin() && isValidId(walletId) &&
+          isValidWalletSummary(incoming(), userId) &&
+          incoming().userId == existing().userId &&
+          incoming().createdAt == existing().createdAt;
+
+        allow delete: if false;
+      }
+
+      // Append-only Ledger
+      match /ledger/{entryId} {
+        allow get: if (isOwner(userId) || isAdmin()) && isValidId(entryId);
+        allow list: if isOwner(userId) || isAdmin();
+        allow create: if isAdmin() && isValidId(entryId) && isValidLedgerTransaction(incoming(), userId);
+        allow update, delete: if false;
+      }
+
+      // Payout Requests (Manual Review / Sandbox)
+      match /payoutRequests/{requestId} {
+        allow get: if (isOwner(userId) || isAdmin()) && isValidId(requestId);
+        allow list: if isOwner(userId) || isAdmin();
+
+        allow create: if isOwner(userId) && isValidId(requestId) &&
+          isValidPayoutRequest(incoming(), userId) &&
+          incoming().keys().hasAll([
+            'userId', 'idempotencyKey', 'methodType', 'maskedDestination', 'amountMinorUnits',
+            'feeMinorUnits', 'netAmountMinorUnits', 'currency', 'status', 'mode', 'createdAt', 'updatedAt'
+          ]) &&
+          incoming().keys().hasOnly([
+            'userId', 'idempotencyKey', 'methodType', 'maskedDestination', 'amountMinorUnits',
+            'feeMinorUnits', 'netAmountMinorUnits', 'currency', 'status', 'mode', 'failureReason', 'createdAt', 'updatedAt'
+          ]) &&
+          incoming().status == 'PENDING_REVIEW';
+
+        allow update: if isAdmin() && isValidId(requestId) &&
+          isValidPayoutRequest(incoming(), userId) &&
+          incoming().userId == existing().userId &&
+          incoming().createdAt == existing().createdAt &&
+          !(existing().status in ['PAID', 'REJECTED', 'FAILED']);
+
+        allow delete: if false;
+      }
+
+      // Notifications
+      match /notifications/{notificationId} {
+        allow get: if (isOwner(userId) || isAdmin()) && isValidId(notificationId);
+        allow list: if isOwner(userId) || isAdmin();
+
+        allow create: if isOwner(userId) && isValidId(notificationId) &&
+          isValidNotification(incoming(), userId) &&
+          incoming().keys().hasAll(['userId', 'category', 'title', 'body', 'read', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['userId', 'category', 'title', 'body', 'read', 'createdAt', 'updatedAt']);
+
+        allow update: if isSignedIn() && isValidId(notificationId) &&
+          isValidNotification(incoming(), userId) &&
+          incoming().userId == existing().userId &&
+          incoming().createdAt == existing().createdAt && (
+            isAdmin() ||
+            (isOwner(userId) &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['read', 'updatedAt']))
+          );
+
+        allow delete: if false;
+      }
+
+      // Support Tickets
+      match /supportTickets/{ticketId} {
+        allow get: if (isOwner(userId) || isAdmin()) && isValidId(ticketId);
+        allow list: if isOwner(userId) || isAdmin();
+
+        allow create: if isOwner(userId) && isValidId(ticketId) &&
+          isValidSupportTicket(incoming(), userId) &&
+          incoming().keys().hasAll(['userId', 'category', 'subject', 'description', 'status', 'abuseReport', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['userId', 'category', 'subject', 'description', 'attachmentLabel', 'status', 'abuseReport', 'createdAt', 'updatedAt']) &&
+          incoming().status == 'OPEN';
+
+        allow update: if isSignedIn() && isValidId(ticketId) &&
+          isValidSupportTicket(incoming(), userId) &&
+          incoming().userId == existing().userId &&
+          incoming().createdAt == existing().createdAt && (
+            isAdmin() ||
+            (isOwner(userId) &&
+              existing().status != 'RESOLVED' &&
+              incoming().status == 'OPEN' &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['description', 'updatedAt']))
+          );
+
+        allow delete: if false;
+      }
+
+      // Security Events (Append-only)
+      match /securityEvents/{eventId} {
+        allow get: if (isOwner(userId) || isAdmin()) && isValidId(eventId);
+        allow list: if isOwner(userId) || isAdmin();
+
+        allow create: if isOwner(userId) && isValidId(eventId) &&
+          isValidSecurityEvent(incoming(), userId) &&
+          incoming().keys().hasAll(['userId', 'eventType', 'summary', 'deviceId', 'createdAt']) &&
+          incoming().keys().hasOnly(['userId', 'eventType', 'summary', 'deviceId', 'createdAt']);
+
+        allow update, delete: if false;
+      }
+
+      // Referrals (Admin-managed qualification to prevent self-referral fraud)
+      match /referrals/{referralId} {
+        allow get: if (isOwner(userId) || isAdmin()) && isValidId(referralId);
+        allow list: if isOwner(userId) || isAdmin();
+        allow create, update: if isAdmin() && isValidId(referralId) && isValidReferralRecord(incoming(), userId);
+        allow delete: if false;
+      }
+    }
+  }
+}

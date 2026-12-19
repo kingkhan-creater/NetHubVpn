@@ -1,0 +1,6 @@
+{
+  "name": "BandwidthHub",
+  "description": "Opt-in residential bandwidth marketplace provider app with explicit consent controls, usage metering, reward ledger, and payout workflows.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

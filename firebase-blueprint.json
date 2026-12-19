@@ -1,0 +1,318 @@
+{
+  "entities": {
+    "ProviderProfile": {
+      "title": "ProviderProfile",
+      "description": "Authenticated residential bandwidth provider profile and role state.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID of the provider." },
+        "displayName": { "type": "string", "description": "Provider display name." },
+        "email": { "type": "string", "description": "Verified account email." },
+        "country": { "type": "string", "description": "ISO country/region label." },
+        "role": { "type": "string", "enum": ["PROVIDER", "ADMIN", "SUPPORT"] },
+        "accountStatus": { "type": "string", "enum": ["ACTIVE", "SUSPENDED", "DELETION_REQUESTED"] },
+        "referralCode": { "type": "string", "description": "Unique provider referral code." },
+        "ageConfirmed": { "type": "boolean" },
+        "emailVerified": { "type": "boolean" },
+        "deletionRequested": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Client must write FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Client must write FieldValue.serverTimestamp()." }
+      },
+      "required": [
+        "userId", "displayName", "email", "country", "role", "accountStatus",
+        "referralCode", "ageConfirmed", "emailVerified", "deletionRequested", "createdAt", "updatedAt"
+      ]
+    },
+    "ProviderConsent": {
+      "title": "ProviderConsent",
+      "description": "Explicit, versioned, revocable opt-in consent record.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "deviceId": { "type": "string" },
+        "policyVersion": { "type": "string" },
+        "termsAccepted": { "type": "boolean" },
+        "privacyAccepted": { "type": "boolean" },
+        "aupAccepted": { "type": "boolean" },
+        "sharingConsentAccepted": { "type": "boolean" },
+        "revoked": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "userId", "deviceId", "policyVersion", "termsAccepted", "privacyAccepted",
+        "aupAccepted", "sharingConsentAccepted", "revoked", "createdAt", "updatedAt"
+      ]
+    },
+    "SharingConfig": {
+      "title": "SharingConfig",
+      "description": "Provider sharing controls, caps, and session state (default OFF).",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "sharingEnabled": { "type": "boolean" },
+        "dailyCapMb": { "type": "integer" },
+        "weeklyCapMb": { "type": "integer" },
+        "monthlyCapMb": { "type": "integer" },
+        "maxBandwidthMbps": { "type": "integer" },
+        "wifiOnly": { "type": "boolean" },
+        "mobileDataAllowed": { "type": "boolean" },
+        "chargingOnly": { "type": "boolean" },
+        "pauseOnLowBattery": { "type": "boolean" },
+        "pauseOnCapReached": { "type": "boolean" },
+        "allowedStartHour": { "type": "integer" },
+        "allowedEndHour": { "type": "integer" },
+        "sessionStatus": { "type": "string", "enum": ["OFF", "STARTING", "ACTIVE", "PAUSED", "ERROR"] },
+        "consentVersion": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "userId", "sharingEnabled", "dailyCapMb", "weeklyCapMb", "monthlyCapMb",
+        "maxBandwidthMbps", "wifiOnly", "mobileDataAllowed", "chargingOnly",
+        "pauseOnLowBattery", "pauseOnCapReached", "allowedStartHour", "allowedEndHour",
+        "sessionStatus", "consentVersion", "createdAt", "updatedAt"
+      ]
+    },
+    "ProviderDevice": {
+      "title": "ProviderDevice",
+      "description": "Registered provider node device and heartbeat state.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "deviceName": { "type": "string" },
+        "connectionState": { "type": "string", "enum": ["ONLINE", "PAUSED", "OFFLINE", "REVOKED"] },
+        "agentVersion": { "type": "string" },
+        "osVersion": { "type": "string" },
+        "appVersion": { "type": "string" },
+        "networkType": { "type": "string" },
+        "healthStatus": { "type": "string", "enum": ["HEALTHY", "CONSTRAINED", "DEGRADED", "REVOKED"] },
+        "deviceCapMb": { "type": "integer" },
+        "todayBytes": { "type": "integer" },
+        "totalBytes": { "type": "integer" },
+        "revoked": { "type": "boolean" },
+        "lastHeartbeatAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "userId", "deviceName", "connectionState", "agentVersion", "osVersion",
+        "appVersion", "networkType", "healthStatus", "deviceCapMb", "todayBytes",
+        "totalBytes", "revoked", "lastHeartbeatAt", "createdAt", "updatedAt"
+      ]
+    },
+    "UsageSession": {
+      "title": "UsageSession",
+      "description": "Metered bandwidth session with estimated vs settled usage tracking.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "deviceId": { "type": "string" },
+        "ingressBytes": { "type": "integer" },
+        "egressBytes": { "type": "integer" },
+        "totalBytes": { "type": "integer" },
+        "estimatedCredits": { "type": "integer" },
+        "settledCredits": { "type": "integer" },
+        "settlementStatus": { "type": "string", "enum": ["ESTIMATED", "SETTLED"] },
+        "networkType": { "type": "string" },
+        "dayKey": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "userId", "deviceId", "ingressBytes", "egressBytes", "totalBytes",
+        "estimatedCredits", "settledCredits", "settlementStatus", "networkType",
+        "dayKey", "createdAt", "updatedAt"
+      ]
+    },
+    "WalletSummary": {
+      "title": "WalletSummary",
+      "description": "Separate provider credits and minor-unit cash balances.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "creditsBalance": { "type": "integer" },
+        "pendingCredits": { "type": "integer" },
+        "cashBalanceMinorUnits": { "type": "integer" },
+        "currency": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "userId", "creditsBalance", "pendingCredits", "cashBalanceMinorUnits",
+        "currency", "createdAt", "updatedAt"
+      ]
+    },
+    "LedgerTransaction": {
+      "title": "LedgerTransaction",
+      "description": "Append-only financial and credit ledger entry.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "entryType": { "type": "string", "enum": ["CREDIT_REWARD", "CASH_SETTLEMENT", "PAYOUT_DEBIT", "REVERSAL"] },
+        "assetType": { "type": "string", "enum": ["CREDITS", "CASH"] },
+        "amountUnits": { "type": "integer" },
+        "status": { "type": "string", "enum": ["PENDING", "SETTLED", "FAILED"] },
+        "referenceId": { "type": "string" },
+        "reason": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "entryType", "assetType", "amountUnits", "status", "referenceId", "reason", "createdAt"]
+    },
+    "PayoutRequest": {
+      "title": "PayoutRequest",
+      "description": "Idempotent provider withdrawal request (Manual Review / Sandbox Mode).",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "idempotencyKey": { "type": "string" },
+        "methodType": { "type": "string" },
+        "maskedDestination": { "type": "string" },
+        "amountMinorUnits": { "type": "integer" },
+        "feeMinorUnits": { "type": "integer" },
+        "netAmountMinorUnits": { "type": "integer" },
+        "currency": { "type": "string" },
+        "status": { "type": "string", "enum": ["PENDING_REVIEW", "APPROVED", "PAID", "REJECTED", "FAILED"] },
+        "mode": { "type": "string", "enum": ["MANUAL_REVIEW_SANDBOX"] },
+        "failureReason": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "userId", "idempotencyKey", "methodType", "maskedDestination", "amountMinorUnits",
+        "feeMinorUnits", "netAmountMinorUnits", "currency", "status", "mode", "createdAt", "updatedAt"
+      ]
+    },
+    "ProviderNotification": {
+      "title": "ProviderNotification",
+      "description": "Account, security, sharing, and settlement notifications.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "category": { "type": "string" },
+        "title": { "type": "string" },
+        "body": { "type": "string" },
+        "read": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "category", "title", "body", "read", "createdAt", "updatedAt"]
+    },
+    "SupportTicket": {
+      "title": "SupportTicket",
+      "description": "Provider support or abuse report ticket.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "category": { "type": "string" },
+        "subject": { "type": "string" },
+        "description": { "type": "string" },
+        "attachmentLabel": { "type": "string" },
+        "status": { "type": "string", "enum": ["OPEN", "IN_REVIEW", "RESOLVED"] },
+        "abuseReport": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "category", "subject", "description", "status", "abuseReport", "createdAt", "updatedAt"]
+    },
+    "SecurityEvent": {
+      "title": "SecurityEvent",
+      "description": "Append-only provider account security audit event.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "eventType": { "type": "string" },
+        "summary": { "type": "string" },
+        "deviceId": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "eventType", "summary", "deviceId", "createdAt"]
+    },
+    "ReferralRecord": {
+      "title": "ReferralRecord",
+      "description": "Server-validated referral eligibility status.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "referredLabel": { "type": "string" },
+        "status": { "type": "string", "enum": ["PENDING", "QUALIFIED", "REJECTED"] },
+        "rewardCredits": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "referredLabel", "status", "rewardCredits", "createdAt", "updatedAt"]
+    },
+    "SystemPlatformConfig": {
+      "title": "SystemPlatformConfig",
+      "description": "Backend-configured rates, thresholds, policy versions, and maintenance status.",
+      "type": "object",
+      "properties": {
+        "minWithdrawalMinorUnits": { "type": "integer" },
+        "payoutFeeMinorUnits": { "type": "integer" },
+        "currency": { "type": "string" },
+        "creditRateNote": { "type": "string" },
+        "latestPolicyVersion": { "type": "string" },
+        "maintenanceMode": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "minWithdrawalMinorUnits", "payoutFeeMinorUnits", "currency",
+        "creditRateNote", "latestPolicyVersion", "maintenanceMode", "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/ProviderProfile" },
+      "description": "Provider account profile."
+    },
+    "/users/{userId}/consents/{consentId}": {
+      "schema": { "$ref": "#/entities/ProviderConsent" },
+      "description": "Explicit sharing consent history."
+    },
+    "/users/{userId}/sharingConfigs/{configId}": {
+      "schema": { "$ref": "#/entities/SharingConfig" },
+      "description": "Provider sharing settings and caps."
+    },
+    "/users/{userId}/devices/{deviceId}": {
+      "schema": { "$ref": "#/entities/ProviderDevice" },
+      "description": "Registered provider devices/nodes."
+    },
+    "/users/{userId}/usageSessions/{sessionId}": {
+      "schema": { "$ref": "#/entities/UsageSession" },
+      "description": "Metered bandwidth sharing sessions."
+    },
+    "/users/{userId}/wallets/{walletId}": {
+      "schema": { "$ref": "#/entities/WalletSummary" },
+      "description": "Provider wallet balances (credits and minor-unit cash)."
+    },
+    "/users/{userId}/ledger/{entryId}": {
+      "schema": { "$ref": "#/entities/LedgerTransaction" },
+      "description": "Append-only ledger transactions."
+    },
+    "/users/{userId}/payoutRequests/{requestId}": {
+      "schema": { "$ref": "#/entities/PayoutRequest" },
+      "description": "Idempotent cash withdrawal requests."
+    },
+    "/users/{userId}/notifications/{notificationId}": {
+      "schema": { "$ref": "#/entities/ProviderNotification" },
+      "description": "Account and sharing notifications."
+    },
+    "/users/{userId}/supportTickets/{ticketId}": {
+      "schema": { "$ref": "#/entities/SupportTicket" },
+      "description": "Support tickets and abuse reports."
+    },
+    "/users/{userId}/securityEvents/{eventId}": {
+      "schema": { "$ref": "#/entities/SecurityEvent" },
+      "description": "Security audit log events."
+    },
+    "/users/{userId}/referrals/{referralId}": {
+      "schema": { "$ref": "#/entities/ReferralRecord" },
+      "description": "Referral tracking records."
+    },
+    "/systemConfig/{configId}": {
+      "schema": { "$ref": "#/entities/SystemPlatformConfig" },
+      "description": "Publicly readable platform configuration."
+    }
+  }
+}

@@ -1,0 +1,122 @@
+openapi: 3.1.0
+info:
+  title: BandwidthHub Developer & Business API
+  version: 1.0.0
+  description: >
+    Versioned REST API for verified business customers and developers integrating with the
+    BandwidthHub residential bandwidth marketplace. Unrestricted anonymous proxy endpoints are prohibited.
+servers:
+  - url: /api/v1
+paths:
+  /auth/register:
+    post:
+      summary: Register business user
+      responses:
+        "201": { description: Account created }
+  /auth/login:
+    post:
+      summary: Authenticate user and issue short-lived token
+      responses:
+        "200": { description: Token issued }
+  /auth/refresh:
+    post:
+      summary: Refresh access token
+      responses:
+        "200": { description: Token refreshed }
+  /auth/logout:
+    post:
+      summary: Revoke active session
+      responses:
+        "204": { description: Logged out }
+  /organization:
+    get:
+      summary: Get current organization & verification status
+      responses:
+        "200": { description: Organization summary }
+  /organization/members:
+    get:
+      summary: List organization members with RBAC roles
+      responses:
+        "200": { description: Member list }
+  /jobs:
+    post:
+      summary: Create policy-checked business access job
+      responses:
+        "201": { description: Job created }
+    get:
+      summary: List organization jobs
+      responses:
+        "200": { description: Paginated jobs }
+  /jobs/{jobId}:
+    get:
+      summary: Get job details without exposing provider PII
+      responses:
+        "200": { description: Job detail }
+  /jobs/{jobId}/start:
+    post:
+      summary: Start approved job (blocked unless business is verified)
+      responses:
+        "200": { description: Job started }
+  /jobs/{jobId}/pause:
+    post:
+      summary: Pause running job
+      responses:
+        "200": { description: Job paused }
+  /jobs/{jobId}/stop:
+    post:
+      summary: Stop job permanently
+      responses:
+        "200": { description: Job stopped }
+  /usage:
+    get:
+      summary: Get estimated vs settled usage summary
+      responses:
+        "200": { description: Usage totals }
+  /usage/{jobId}:
+    get:
+      summary: Get per-job metered usage
+      responses:
+        "200": { description: Job usage }
+  /billing/balance:
+    get:
+      summary: Get organization billing balance in minor units
+      responses:
+        "200": { description: Balance }
+  /billing/transactions:
+    get:
+      summary: List billing transactions
+      responses:
+        "200": { description: Transactions }
+  /billing/invoices:
+    get:
+      summary: List organization invoices
+      responses:
+        "200": { description: Invoices }
+  /api-keys:
+    post:
+      summary: Create scoped API key (secret returned once)
+      responses:
+        "201": { description: API key created }
+    get:
+      summary: List API key metadata (hashes never exposed)
+      responses:
+        "200": { description: Key list }
+  /api-keys/{keyId}:
+    delete:
+      summary: Revoke API key immediately
+      responses:
+        "204": { description: Key revoked }
+  /webhooks:
+    post:
+      summary: Register HMAC-signed webhook endpoint
+      responses:
+        "201": { description: Webhook registered }
+    get:
+      summary: List webhook endpoints
+      responses:
+        "200": { description: Webhook list }
+  /webhooks/{webhookId}:
+    delete:
+      summary: Remove webhook endpoint
+      responses:
+        "204": { description: Webhook deleted }

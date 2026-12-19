@@ -1,0 +1,13 @@
+{
+  "name": "bandwidthhub-backend",
+  "version": "1.0.0",
+  "private": true,
+  "description": "BandwidthHub Control Plane, Traffic Policy Engine, Metering & Ledger API",
+  "scripts": {
+    "start": "node src/server.js",
+    "test": "node --test test/*.test.js"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  }
+}

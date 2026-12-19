@@ -1,0 +1,134 @@
+name: Android Signed APK Release
+
+on:
+  push:
+    branches:
+      - main
+      - release/*
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  verify_and_release:
+    runs-on: ubuntu-latest
+    env:
+      GRADLE_USER_HOME: ${{ github.workspace }}/.gradle
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Validate release signing secrets
+        run: |
+          if [ -z "${{ secrets.KEYSTORE_BASE64 }}" ] || [ -z "${{ secrets.KEYSTORE_PASSWORD }}" ] || [ -z "${{ secrets.KEY_ALIAS }}" ] || [ -z "${{ secrets.KEY_PASSWORD }}" ]; then
+            echo "::error::Missing required signing secrets (KEYSTORE_BASE64, KEYSTORE_PASSWORD, KEY_ALIAS, KEY_PASSWORD)."
+            exit 1
+          fi
+          if [ "${{ secrets.KEY_ALIAS }}" != "upload" ]; then
+            echo "::error::KEY_ALIAS must match app/build.gradle.kts release signingConfig keyAlias ('upload')."
+            exit 1
+          fi
+
+      - name: Run Android unit and Robolectric tests
+        run: ./gradlew :app:testDebugUnitTest
+
+      - name: Run Android lint
+        run: ./gradlew :app:lintDebug
+
+      - name: Read app version from Gradle configuration
+        id: version
+        run: |
+          VERSION_NAME=$(grep -E 'versionName\s*=' app/build.gradle.kts | head -n1 | sed -E 's/.*"([^"]+)".*/\1/')
+          VERSION_CODE=$(grep -E 'versionCode\s*=' app/build.gradle.kts | head -n1 | sed -E 's/[^0-9]*([0-9]+).*/\1/')
+          echo "app_version=$VERSION_NAME" >> "$GITHUB_OUTPUT"
+          echo "version_code=$VERSION_CODE" >> "$GITHUB_OUTPUT"
+          TAG_NAME="v$VERSION_NAME"
+          if [[ "${{ github.ref }}" == refs/tags/v* ]]; then
+            GIT_TAG="${GITHUB_REF#refs/tags/}"
+            if [ "$GIT_TAG" != "$TAG_NAME" ]; then
+              echo "::error::Git tag ($GIT_TAG) does not match app versionName ($TAG_NAME)."
+              exit 1
+            fi
+          fi
+          echo "release_tag=$TAG_NAME" >> "$GITHUB_OUTPUT"
+
+      - name: Restore release keystore into temporary runner path
+        id: keystore
+        run: |
+          KEYSTORE_TMP="${RUNNER_TEMP}/bandwidthhub-release.keystore"
+          echo "${{ secrets.KEYSTORE_BASE64 }}" | base64 --decode > "$KEYSTORE_TMP"
+          chmod 600 "$KEYSTORE_TMP"
+          echo "path=$KEYSTORE_TMP" >> "$GITHUB_OUTPUT"
+
+      - name: Print signing certificate SHA-1 and SHA-256 diagnostics
+        env:
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          keytool -list -v \
+            -keystore "${{ steps.keystore.outputs.path }}" \
+            -alias "${{ secrets.KEY_ALIAS }}" \
+            -storepass:env KEYSTORE_PASSWORD \
+            -keypass:env KEY_PASSWORD \
+            | grep -E "Alias name:|SHA1:|SHA256:"
+
+      - name: Build signed release APK
+        env:
+          KEYSTORE_PATH: ${{ steps.keystore.outputs.path }}
+          STORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          BANDWIDTHHUB_PROD_BANNER_AD_ID: ${{ secrets.BANDWIDTHHUB_PROD_BANNER_AD_ID }}
+        run: |
+          ./gradlew :app:assembleRelease --no-daemon
+          APK_SRC="app/build/outputs/apk/release/app-release.apk"
+          APK_OUT="${RUNNER_TEMP}/BandwidthHub-v${{ steps.version.outputs.app_version }}.apk"
+          if [ ! -f "$APK_SRC" ]; then
+            echo "::error::Signed APK not generated at $APK_SRC"
+            exit 1
+          fi
+          cp "$APK_SRC" "$APK_OUT"
+          echo "apk_path=$APK_OUT" >> "$GITHUB_OUTPUT"
+
+      - name: Cleanup temporary keystore
+        if: always()
+        run: rm -f "${RUNNER_TEMP}/bandwidthhub-release.keystore"
+
+      - name: Publish GitHub Release with signed APK
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="${{ steps.version.outputs.release_tag }}"
+          APK_FILE="${RUNNER_TEMP}/BandwidthHub-v${{ steps.version.outputs.app_version }}.apk"
+          NOTES="BandwidthHub Provider Android Release ${TAG} (versionCode ${{ steps.version.outputs.version_code }})."
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$APK_FILE" --clobber
+          else
+            gh release create "$TAG" "$APK_FILE" \
+              --title "BandwidthHub ${TAG}" \
+              --notes "$NOTES"
+          fi
+
+      - name: Enforce latest 2 stable GitHub Releases retention
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          # Keep strictly the newest 2 published non-draft, non-prerelease releases matching v*
+          OLD_TAGS=$(gh api repos/${{ github.repository }}/releases --paginate \
+            | jq -r '[.[] | select(.draft == false and .prerelease == false and (.tag_name | startswith("v")))] | sort_by(.created_at) | reverse | .[2:] | .[].tag_name')
+
+          for tag in $OLD_TAGS; do
+            echo "Deleting obsolete stable release $tag (retaining latest 2)"
+            gh release delete "$tag" --yes --cleanup-tag
+          done
