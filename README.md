@@ -35,14 +35,7 @@ BandwidthHub ek **consent-first residential bandwidth marketplace** hai (ye koi 
    - `BANDWIDTHHUB_PROD_BANNER_AD_ID`: apna live AdMob Banner Unit ID (debug builds mein automatically test ad ID use hota hai).
 
 ### 3. Push, Tag Aur Automatic APK Release (Latest 2 Releases Retention)
-- **Important (GitHub Push Fix):** AI Studio GitHub App ko `workflows` permission na hone ki wajah se dono workflow files (`android-release.yml` aur `ci.yml`) `github-workflows-templates/` folder mein rakhi gayi hain taa-ke repo cleanly push ho jaye. Push karne ke baad GitHub par inhein activate karne ke liye `github-workflows-templates/*.yml` ko `.github/workflows/` mein move kar dein:
-  - **GitHub Website par:** **Add file → Create new file** → naam `.github/workflows/android-release.yml` (aur `ci.yml`) rakh kar `github-workflows-templates/` wali files ka content paste aur commit karein.
-  - **Ya local terminal par:**
-    ```bash
-    mkdir -p .github/workflows && mv github-workflows-templates/*.yml .github/workflows/
-    git add .github/workflows && git commit -m "Enable GitHub Actions workflows" && git push
-    ```
-- Active workflow path: `.github/workflows/android-release.yml`
+- Workflow path: `.github/workflows/android-release.yml` (aur CI workflow: `.github/workflows/ci.yml`)
 - Jab aap tag push karte hain (maslan `v1.0.0`) jo `app/build.gradle.kts` ke `versionName` se match kare:
   ```bash
   git tag v1.0.0
