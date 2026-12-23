@@ -15,6 +15,7 @@ import android.os.IBinder
 import androidx.core.app.NotificationCompat
 import com.example.MainActivity
 import com.example.R
+import com.example.data.local.UserPreferencesDataStore
 import com.example.data.remote.BandwidthHubRepository
 import com.example.domain.model.SharingConfig
 import com.example.domain.model.SharingSessionStatus
@@ -45,6 +46,9 @@ class ProviderGatewayService : Service() {
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var heartbeatJob: Job? = null
+    private var relayClient: RelayWebSocketClient? = null
+    @Volatile
+    private var latestRelayLabel: String? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -69,11 +73,27 @@ class ProviderGatewayService : Service() {
 
     private fun startHeartbeatLoop() {
         heartbeatJob?.cancel()
+        val repo = BandwidthHubRepository(applicationContext)
+        val prefsStore = UserPreferencesDataStore(applicationContext)
+        if (relayClient == null) {
+            relayClient = RelayWebSocketClient(
+                scope = serviceScope,
+                onStatusChanged = { _, label ->
+                    latestRelayLabel = label
+                    updateNotification("$label • Tap Stop to pause")
+                },
+                onBytesForwarded = { ingress, egress, networkType ->
+                    serviceScope.launch {
+                        repo.recordHeartbeatAndUsage(ingress, egress, networkType)
+                    }
+                }
+            )
+        }
         heartbeatJob = serviceScope.launch {
-            val repo = BandwidthHubRepository(applicationContext)
             while (isActive) {
-                val uid = com.google.firebase.Firebase.auth.currentUser?.uid
+                val uid = Firebase.auth.currentUser?.uid
                 if (uid.isNullOrBlank()) {
+                    relayClient?.disconnect()
                     stopSelf()
                     break
                 }
@@ -82,6 +102,8 @@ class ProviderGatewayService : Service() {
                 val hasConsent = consents.any { it.sharingConsentAccepted && !it.revoked }
                 val devices = repo.observeDevices(uid).firstOrNull().orEmpty()
                 val currentDevice = devices.firstOrNull { it.id == repo.currentDeviceId() }
+                val profile = repo.observeProfile(uid).firstOrNull()
+                val prefs = prefsStore.preferencesFlow.firstOrNull()
 
                 val netType = detectNetworkType(applicationContext)
                 val (batteryPct, charging) = readBatteryState(applicationContext)
@@ -100,6 +122,8 @@ class ProviderGatewayService : Service() {
                 )
 
                 if (!config.sharingEnabled || !eval.allowed) {
+                    relayClient?.disconnect()
+                    latestRelayLabel = null
                     val status = if (!hasConsent || currentDevice?.revoked == true) {
                         SharingSessionStatus.OFF
                     } else {
@@ -111,9 +135,31 @@ class ProviderGatewayService : Service() {
                     continue
                 }
 
-                // Prototype controlled gateway heartbeat (no unrestricted external relay)
                 repo.updateSharingState(enabled = true, status = SharingSessionStatus.ACTIVE, networkType = netType)
-                updateNotification("Node ACTIVE on $netType • Controlled prototype heartbeat • Tap Stop to pause")
+                val relayUrl = prefs?.relayServerUrl.orEmpty()
+                if (relayUrl.isNotBlank()) {
+                    relayClient?.sync(
+                        rawRelayUrl = relayUrl,
+                        snapshot = RelayNodeSnapshot(
+                            nodeId = repo.currentDeviceId(),
+                            userId = uid,
+                            consentActive = hasConsent,
+                            sharingEnabled = config.sharingEnabled,
+                            revoked = currentDevice?.revoked == true,
+                            networkType = netType,
+                            region = profile?.country?.ifBlank { "Global" } ?: "Global",
+                            dailyCapBytes = config.dailyCapMb * 1024L * 1024L,
+                            todayBytes = todayUsedBytes,
+                        )
+                    )
+                    updateNotification(
+                        "${latestRelayLabel ?: "Connecting to relay…"} • $netType • Tap Stop to pause"
+                    )
+                } else {
+                    relayClient?.disconnect()
+                    latestRelayLabel = null
+                    updateNotification("Node ACTIVE on $netType • Set Relay URL in Sharing Settings for live tests")
+                }
                 delay(HEARTBEAT_INTERVAL_MS)
             }
         }
@@ -121,6 +167,8 @@ class ProviderGatewayService : Service() {
 
     private fun stopSharingImmediately() {
         heartbeatJob?.cancel()
+        relayClient?.disconnect()
+        latestRelayLabel = null
         serviceScope.launch {
             val repo = BandwidthHubRepository(applicationContext)
             repo.updateSharingState(
@@ -135,6 +183,8 @@ class ProviderGatewayService : Service() {
 
     override fun onDestroy() {
         heartbeatJob?.cancel()
+        relayClient?.disconnect()
+        latestRelayLabel = null
         serviceScope.cancel()
         super.onDestroy()
     }

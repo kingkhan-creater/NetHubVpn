@@ -396,8 +396,10 @@ private fun AuthenticatedFlow(
                     SharingSettingsScreen(
                         config = sharingConfig,
                         cachedEntity = cachedSettings,
+                        relayServerUrl = prefs.relayServerUrl,
                         busy = busy,
                         onSaveSettings = { updated -> viewModel.saveSharingSettings(updated) },
+                        onSaveRelayServerUrl = { url -> viewModel.saveRelayServerUrl(url) },
                         onEmergencyStop = { viewModel.pauseOrStopSharing(context, pauseOnly = false) },
                         onBack = { navController.popBackStack() }
                     )

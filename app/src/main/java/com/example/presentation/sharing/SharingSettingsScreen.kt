@@ -13,6 +13,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
@@ -38,11 +39,14 @@ import kotlin.math.roundToLong
 fun SharingSettingsScreen(
     config: SharingConfig,
     cachedEntity: CachedSharingSettingsEntity?,
+    relayServerUrl: String,
     busy: Boolean,
     onSaveSettings: (SharingConfig) -> Unit,
+    onSaveRelayServerUrl: (String) -> Unit,
     onEmergencyStop: () -> Unit,
     onBack: () -> Unit,
 ) {
+    var relayUrlInput by remember(relayServerUrl) { mutableStateOf(relayServerUrl) }
     var sharingEnabled by remember(config) { mutableStateOf(config.sharingEnabled) }
     var dailyCapMb by remember(config) { mutableFloatStateOf(config.dailyCapMb.toFloat().coerceIn(100f, 20000f)) }
     var weeklyCapMb by remember(config) { mutableFloatStateOf(config.weeklyCapMb.toFloat().coerceIn(500f, 100000f)) }
@@ -183,6 +187,51 @@ fun SharingSettingsScreen(
                     onCheckedChange = { pauseOnCapReached = it },
                     tag = "settings_cap_pause_switch"
                 )
+            }
+
+            SectionCard {
+                Text("Live Relay Gateway (Prototype Allowlist-Only)", style = MaterialTheme.typography.titleMedium)
+                Text(
+                    text = "Optional: paste your relay WebSocket URL (e.g. wss://your-tunnel.trycloudflare.com/ws/node) to test real allowlisted HTTPS forwarding (example.com, httpbin.org, jsonplaceholder.typicode.com). Release builds require wss:// (TLS).",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                OutlinedTextField(
+                    value = relayUrlInput,
+                    onValueChange = { relayUrlInput = it },
+                    label = { Text("Relay WebSocket URL") },
+                    placeholder = { Text("wss://example-tunnel/ws/node") },
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("relay_server_url_input")
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = {
+                            relayUrlInput = ""
+                            onSaveRelayServerUrl("")
+                        },
+                        enabled = !busy && (relayUrlInput.isNotBlank() || relayServerUrl.isNotBlank()),
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("clear_relay_url_button")
+                    ) {
+                        Text("Clear")
+                    }
+                    Button(
+                        onClick = { onSaveRelayServerUrl(relayUrlInput) },
+                        enabled = !busy,
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("save_relay_url_button")
+                    ) {
+                        Text("Save Relay URL")
+                    }
+                }
             }
 
             Button(

@@ -249,6 +249,26 @@ class ProviderViewModel(
         }
     }
 
+    fun saveRelayServerUrl(rawUrl: String) {
+        val trimmed = rawUrl.trim()
+        if (trimmed.isEmpty()) {
+            viewModelScope.launch {
+                prefsStore.setRelayServerUrl("")
+                _feedback.value = ActionFeedback("Relay gateway URL cleared. Live forwarding disabled.")
+            }
+            return
+        }
+        val normalized = com.example.service.RelayWebSocketClient.normalizeRelayUrl(trimmed)
+        if (normalized == null) {
+            _feedback.value = ActionFeedback("Invalid relay URL. Use wss://your-host/ws/node (or ws:// on local debug).", isError = true)
+            return
+        }
+        viewModelScope.launch {
+            prefsStore.setRelayServerUrl(normalized)
+            _feedback.value = ActionFeedback("Relay URL saved: $normalized")
+        }
+    }
+
     fun recordVerifiedTestPulse(context: Context) {
         viewModelScope.launch {
             _busy.value = true

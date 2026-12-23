@@ -29,6 +29,7 @@ data class UserAppPreferences(
     val pushAlertsEnabled: Boolean = true,
     val adPersonalizationConsent: Boolean = false,
     val diagnosticsSharingEnabled: Boolean = false,
+    val relayServerUrl: String = "",
 )
 
 class UserPreferencesDataStore(private val context: Context) {
@@ -39,6 +40,7 @@ class UserPreferencesDataStore(private val context: Context) {
         val PUSH_ALERTS_ENABLED = booleanPreferencesKey("push_alerts_enabled")
         val AD_PERSONALIZATION_CONSENT = booleanPreferencesKey("ad_personalization_consent")
         val DIAGNOSTICS_SHARING_ENABLED = booleanPreferencesKey("diagnostics_sharing_enabled")
+        val RELAY_SERVER_URL = stringPreferencesKey("relay_server_url")
     }
 
     val preferencesFlow: Flow<UserAppPreferences> = context.bandwidthHubPrefs.data.map { prefs ->
@@ -49,6 +51,7 @@ class UserPreferencesDataStore(private val context: Context) {
             pushAlertsEnabled = prefs[Keys.PUSH_ALERTS_ENABLED] ?: true,
             adPersonalizationConsent = prefs[Keys.AD_PERSONALIZATION_CONSENT] ?: false,
             diagnosticsSharingEnabled = prefs[Keys.DIAGNOSTICS_SHARING_ENABLED] ?: false,
+            relayServerUrl = prefs[Keys.RELAY_SERVER_URL] ?: "",
         )
     }
 
@@ -74,5 +77,9 @@ class UserPreferencesDataStore(private val context: Context) {
 
     suspend fun setDiagnosticsSharingEnabled(enabled: Boolean) {
         context.bandwidthHubPrefs.edit { it[Keys.DIAGNOSTICS_SHARING_ENABLED] = enabled }
+    }
+
+    suspend fun setRelayServerUrl(url: String) {
+        context.bandwidthHubPrefs.edit { it[Keys.RELAY_SERVER_URL] = url.trim() }
     }
 }
