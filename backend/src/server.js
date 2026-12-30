@@ -7,6 +7,7 @@ const { selectEligibleNode } = require("./modules/scheduler/node-scheduler");
 const { MeteringLedgerService } = require("./modules/metering/metering-ledger.service");
 const { AuditLogger, hashApiKey, hasPermission } = require("./modules/auth/rbac");
 const { RelayHub, DEFAULT_ALLOWLIST } = require("./modules/relay/ws-relay");
+const { createAdminAuthVerifier } = require("./modules/auth/google-admin-auth");
 
 const PUBLIC_STATUS_HTML = `<!doctype html>
 <html lang="en">
@@ -30,14 +31,14 @@ const PUBLIC_STATUS_HTML = `<!doctype html>
   <div class="card">
     <span class="badge">LIVE • ALLOWLIST-ONLY • NOT A VPN</span>
     <h1>BandwidthHub Relay</h1>
-    <p class="muted">Provider phones connect automatically over encrypted WebSocket (<code>/ws/node</code>). Node details, activity logs, and forwarding controls are protected in the Admin Panel.</p>
+    <p class="muted">Provider phones connect automatically over encrypted WebSocket (<code>/ws/node</code>). Node details, buyer activity, and controls are locked to the owner Google account.</p>
     <div class="grid">
       <div class="stat"><div id="connected" class="num">-</div><div class="lbl">Connected Nodes</div></div>
       <div class="stat"><div id="eligible" class="num">-</div><div class="lbl">Active (Consent + ON)</div></div>
       <div class="stat"><div id="reqs" class="num">-</div><div class="lbl">Requests Served</div></div>
       <div class="stat"><div id="bytes" class="num">-</div><div class="lbl">Bytes Transferred</div></div>
     </div>
-    <a class="btn" href="/admin">Open Protected Admin Panel</a>
+    <a class="btn" href="/admin">Open Owner Admin Panel</a>
   </div>
   <script>
     async function load() {
@@ -55,12 +56,16 @@ const PUBLIC_STATUS_HTML = `<!doctype html>
 </body>
 </html>`;
 
-const ADMIN_CONSOLE_HTML = `<!doctype html>
+function buildAdminConsoleHtml({ adminEmail, googleClientId, tokenFallbackConfigured }) {
+  const safeCfg = JSON.stringify({ adminEmail, googleClientId, tokenFallbackConfigured })
+    .replace(/</g, "\\u003c");
+  return `<!doctype html>
 <html lang="en">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1" />
-  <title>BandwidthHub Admin Live Monitor</title>
+  <title>BandwidthHub Owner Admin Monitor</title>
+  <script src="https://accounts.google.com/gsi/client" async defer></script>
   <style>
     * { box-sizing: border-box; }
     body { font-family: system-ui, sans-serif; background: #0a192f; color: #e6f1ff; margin: 0; padding: 16px; }
@@ -83,34 +88,41 @@ const ADMIN_CONSOLE_HTML = `<!doctype html>
     .ok { background: rgba(0,212,170,0.2); color: #00d4aa; }
     .warn { background: rgba(255,193,7,0.2); color: #ffd166; }
     .err { background: rgba(239,71,111,0.2); color: #ff6b8b; }
-    .muted { color: #8892b0; font-size: 13px; }
+    .muted { color: #8892b0; font-size: 13px; line-height: 1.5; }
     pre { background: #0a192f; padding: 12px; border-radius: 8px; overflow-x: auto; font-size: 12px; border: 1px solid #233554; }
+    details { margin-top: 16px; border-top: 1px solid #233554; padding-top: 12px; }
+    summary { cursor: pointer; color: #8892b0; font-size: 13px; }
     .hidden { display: none; }
+    .gsi-box { display: flex; justify-content: center; margin: 18px 0 10px; min-height: 44px; }
   </style>
 </head>
 <body>
   <div class="wrap">
-    <div id="loginCard" class="card" style="max-width:460px;margin:40px auto;">
-      <span class="badge warn">ADMIN ONLY • PROTECTED</span>
-      <h2 style="margin:10px 0 6px;">BandwidthHub Admin Login</h2>
-      <p class="muted">Enter the <code>ADMIN_TOKEN</code> configured in your Render Environment Variables. Nobody else can access provider nodes, buyer activity, or forwarding controls.</p>
-      <label for="tokenInput" class="muted">Admin Secret Token</label>
-      <input id="tokenInput" type="password" placeholder="Paste ADMIN_TOKEN here" autocomplete="off" />
-      <button type="button" id="loginBtn" style="width:100%;">Unlock Admin Monitor</button>
-      <p id="loginErr" class="muted" style="color:#ff6b8b;margin-top:10px;"></p>
+    <div id="loginCard" class="card" style="max-width:460px;margin:40px auto;text-align:center;">
+      <span class="badge ok">OWNER GOOGLE SIGN-IN ONLY</span>
+      <h2 style="margin:12px 0 6px;">BandwidthHub Admin Panel</h2>
+      <p class="muted">Yeh panel sirf <strong id="ownerEmailLbl"></strong> ke verified Google account se khulta hai. Kisi aur Gmail ID ko access nahi milega.</p>
+      <div id="googleBtnWrap" class="gsi-box"></div>
+      <p id="loginErr" class="muted" style="color:#ff6b8b;margin-top:8px;"></p>
+
+      <details id="tokenFallbackBox" style="text-align:left;">
+        <summary>Backup: Login with ADMIN_TOKEN (optional)</summary>
+        <input id="tokenInput" type="password" placeholder="Optional ADMIN_TOKEN" autocomplete="off" />
+        <button type="button" id="loginTokenBtn" style="width:100%;" class="secondary">Unlock with Token</button>
+      </details>
     </div>
 
     <div id="dashboard" class="hidden">
       <div class="card">
         <div class="row">
           <div>
-            <span class="badge ok">AUTHENTICATED ADMIN</span>
+            <span class="badge ok" id="authBadge">VERIFIED OWNER</span>
             <h1 style="margin:6px 0 2px;font-size:22px;">Live Bandwidth Monitor</h1>
             <div class="muted">Dekhein kaun sa phone net de raha hai (Providers) aur kaun sa buyer le raha hai (Activity).</div>
           </div>
           <div style="display:flex;gap:8px;">
             <button type="button" class="secondary" id="refreshBtn">Refresh</button>
-            <button type="button" class="secondary" id="logoutBtn">Lock</button>
+            <button type="button" class="secondary" id="logoutBtn">Sign Out</button>
           </div>
         </div>
         <div class="grid">
@@ -144,7 +156,7 @@ const ADMIN_CONSOLE_HTML = `<!doctype html>
 
       <div class="card">
         <h3 style="margin:0 0 6px;">3) Send Protected Allowlisted Test Request</h3>
-        <label for="buyerOrg" class="muted">Buyer / Customer Org ID</label>
+        <label for="buyerOrg" class="muted">Buyer / Customer Org ID (test balance: sandbox_org)</label>
         <input id="buyerOrg" value="sandbox_org" />
         <label for="targetUrl" class="muted">HTTPS URL (Allowed: example.com, httpbin.org, jsonplaceholder.typicode.com)</label>
         <input id="targetUrl" value="https://httpbin.org/ip" />
@@ -154,8 +166,15 @@ const ADMIN_CONSOLE_HTML = `<!doctype html>
     </div>
   </div>
   <script>
-    const TOKEN_KEY = 'bh_admin_token';
+    const CFG = ${safeCfg};
+    const SESSION_CRED_KEY = 'bh_admin_cred';
+    const SESSION_MODE_KEY = 'bh_admin_mode';
     let pollTimer = null;
+
+    document.getElementById('ownerEmailLbl').textContent = CFG.adminEmail;
+    if (!CFG.tokenFallbackConfigured) {
+      document.getElementById('tokenFallbackBox').classList.add('hidden');
+    }
 
     function fmtBytes(b) {
       const n = Number(b || 0);
@@ -181,8 +200,12 @@ const ADMIN_CONSOLE_HTML = `<!doctype html>
     }
 
     function authHeaders() {
-      const token = sessionStorage.getItem(TOKEN_KEY) || '';
-      return { 'x-admin-token': token, 'content-type': 'application/json' };
+      const cred = sessionStorage.getItem(SESSION_CRED_KEY) || '';
+      const mode = sessionStorage.getItem(SESSION_MODE_KEY) || 'google';
+      const h = { 'content-type': 'application/json' };
+      if (mode === 'token') h['x-admin-token'] = cred;
+      else h['authorization'] = 'Bearer ' + cred;
+      return h;
     }
 
     function showLogin(msg) {
@@ -194,6 +217,9 @@ const ADMIN_CONSOLE_HTML = `<!doctype html>
 
     function renderOverview(data) {
       const s = data.stats || {};
+      if (data.authenticatedEmail) {
+        document.getElementById('authBadge').textContent = 'OWNER: ' + data.authenticatedEmail;
+      }
       document.getElementById('kConnected').textContent = String(s.connectedNodes ?? 0);
       document.getElementById('kEligible').textContent = String(s.eligibleNodes ?? 0);
       document.getElementById('kBuyers').textContent = String(s.activeBuyersSeen ?? 0);
@@ -250,17 +276,13 @@ const ADMIN_CONSOLE_HTML = `<!doctype html>
     async function loadOverview() {
       const res = await fetch('/api/v1/admin/overview', { headers: authHeaders() });
       const data = await res.json().catch(() => ({}));
-      if (res.status === 503) {
-        showLogin('Server ADMIN_TOKEN is not set yet. Set ADMIN_TOKEN in Render Environment Variables first.');
-        return false;
-      }
       if (res.status === 401 || res.status === 403) {
-        sessionStorage.removeItem(TOKEN_KEY);
-        showLogin('Invalid Admin Token. Access denied.');
+        sessionStorage.removeItem(SESSION_CRED_KEY);
+        showLogin(data.message || 'Access denied.');
         return false;
       }
       if (!res.ok) {
-        showLogin('Failed to load overview (' + res.status + ').');
+        showLogin(data.message || 'Failed to load overview (' + res.status + ').');
         return false;
       }
       document.getElementById('loginCard').classList.add('hidden');
@@ -269,15 +291,37 @@ const ADMIN_CONSOLE_HTML = `<!doctype html>
       return true;
     }
 
-    async function unlock() {
-      const tok = document.getElementById('tokenInput').value.trim();
-      if (!tok) { document.getElementById('loginErr').textContent = 'Please enter ADMIN_TOKEN.'; return; }
-      sessionStorage.setItem(TOKEN_KEY, tok);
+    async function onGoogleCredential(resp) {
+      if (!resp || !resp.credential) {
+        showLogin('Google Sign-In did not return a credential.');
+        return;
+      }
+      sessionStorage.setItem(SESSION_MODE_KEY, 'google');
+      sessionStorage.setItem(SESSION_CRED_KEY, resp.credential);
       const ok = await loadOverview();
       if (ok) {
         if (pollTimer) clearInterval(pollTimer);
         pollTimer = setInterval(loadOverview, 5000);
       }
+    }
+
+    function initGoogleButton() {
+      if (window.google && window.google.accounts && window.google.accounts.id) {
+        window.google.accounts.id.initialize({
+          client_id: CFG.googleClientId,
+          callback: onGoogleCredential,
+          auto_select: false,
+        });
+        window.google.accounts.id.renderButton(document.getElementById('googleBtnWrap'), {
+          theme: 'filled_black',
+          size: 'large',
+          text: 'signin_with',
+          shape: 'pill',
+          width: 280,
+        });
+        return;
+      }
+      setTimeout(initGoogleButton, 250);
     }
 
     async function sendTestFetch() {
@@ -293,51 +337,60 @@ const ADMIN_CONSOLE_HTML = `<!doctype html>
       });
       const data = await res.json().catch(() => ({ error: 'INVALID_RESPONSE' }));
       out.textContent = JSON.stringify(data, null, 2);
-      if (res.status === 401) showLogin('Session expired or invalid token.');
+      if (res.status === 401 || res.status === 403) showLogin(data.message || 'Access denied.');
       else loadOverview();
     }
 
-    document.getElementById('loginBtn').addEventListener('click', unlock);
-    document.getElementById('tokenInput').addEventListener('keydown', (e) => { if (e.key === 'Enter') unlock(); });
+    document.getElementById('loginTokenBtn').addEventListener('click', async () => {
+      const tok = document.getElementById('tokenInput').value.trim();
+      if (!tok) { document.getElementById('loginErr').textContent = 'Please enter ADMIN_TOKEN.'; return; }
+      sessionStorage.setItem(SESSION_MODE_KEY, 'token');
+      sessionStorage.setItem(SESSION_CRED_KEY, tok);
+      const ok = await loadOverview();
+      if (ok) {
+        if (pollTimer) clearInterval(pollTimer);
+        pollTimer = setInterval(loadOverview, 5000);
+      }
+    });
     document.getElementById('refreshBtn').addEventListener('click', loadOverview);
     document.getElementById('fetchBtn').addEventListener('click', sendTestFetch);
     document.getElementById('logoutBtn').addEventListener('click', () => {
-      sessionStorage.removeItem(TOKEN_KEY);
-      document.getElementById('tokenInput').value = '';
+      sessionStorage.removeItem(SESSION_CRED_KEY);
+      sessionStorage.removeItem(SESSION_MODE_KEY);
+      if (window.google && window.google.accounts && window.google.accounts.id) {
+        window.google.accounts.id.disableAutoSelect();
+      }
       showLogin('');
     });
 
-    if (sessionStorage.getItem(TOKEN_KEY)) {
+    initGoogleButton();
+    if (sessionStorage.getItem(SESSION_CRED_KEY)) {
       loadOverview().then((ok) => { if (ok) pollTimer = setInterval(loadOverview, 5000); });
     }
   </script>
 </body>
 </html>`;
-
-function safeTokenEquals(provided, expected) {
-  if (!provided || !expected) return false;
-  const a = crypto.createHash("sha256").update(String(provided)).digest();
-  const b = crypto.createHash("sha256").update(String(expected)).digest();
-  return crypto.timingSafeEqual(a, b);
-}
-
-function extractAdminToken(req) {
-  const headerToken = req.headers["x-admin-token"];
-  if (typeof headerToken === "string" && headerToken.trim()) {
-    return headerToken.trim();
-  }
-  const authHeader = req.headers.authorization;
-  if (typeof authHeader === "string" && authHeader.toLowerCase().startsWith("bearer ")) {
-    return authHeader.slice(7).trim();
-  }
-  return "";
 }
 
 function createBandwidthHubServer({
   forwardTimeoutMs = 15_000,
   adminToken = process.env.ADMIN_TOKEN || "",
+  adminEmail = process.env.ADMIN_EMAIL,
+  googleClientId = process.env.GOOGLE_OAUTH_CLIENT_ID,
+  tokenInfoFetcher,
 } = {}) {
-  const configuredAdminToken = String(adminToken || "").trim();
+  const adminAuth = createAdminAuthVerifier({
+    adminEmail,
+    googleClientId,
+    adminToken,
+    ...(tokenInfoFetcher ? { tokenInfoFetcher } : {}),
+  });
+  const adminHtml = buildAdminConsoleHtml({
+    adminEmail: adminAuth.adminEmail,
+    googleClientId: adminAuth.googleClientId,
+    tokenFallbackConfigured: adminAuth.tokenFallbackConfigured,
+  });
+
   const metering = new MeteringLedgerService();
   metering.setOrgBalance("sandbox_org", 100_000); // $1,000 sandbox test balance
   const audit = new AuditLogger();
@@ -345,34 +398,23 @@ function createBandwidthHubServer({
   const jobs = new Map();
   const apiKeys = new Map();
 
-  function requireAdmin(req, res, correlationId) {
-    if (!configuredAdminToken) {
-      res.writeHead(503);
+  async function requireAdmin(req, res, correlationId) {
+    const check = await adminAuth.verifyAdminRequest(req);
+    if (!check.ok) {
+      res.writeHead(check.status);
       res.end(
         JSON.stringify({
-          error: "ADMIN_TOKEN_NOT_CONFIGURED",
-          message: "Set ADMIN_TOKEN environment variable on your server to enable admin and relay API access.",
+          error: check.error,
+          message: check.message,
           correlationId,
         })
       );
-      return false;
+      return null;
     }
-    const provided = extractAdminToken(req);
-    if (!safeTokenEquals(provided, configuredAdminToken)) {
-      res.writeHead(401);
-      res.end(
-        JSON.stringify({
-          error: "UNAUTHORIZED",
-          message: "Valid admin token required.",
-          correlationId,
-        })
-      );
-      return false;
-    }
-    return true;
+    return check;
   }
 
-  const server = http.createServer((req, res) => {
+  const server = http.createServer(async (req, res) => {
     const correlationId = req.headers["x-correlation-id"] || crypto.randomUUID();
     res.setHeader("x-correlation-id", correlationId);
     res.setHeader("Access-Control-Allow-Origin", "*");
@@ -397,7 +439,7 @@ function createBandwidthHubServer({
     if (req.method === "GET" && (url.pathname === "/admin" || url.pathname === "/admin/")) {
       res.setHeader("content-type", "text/html; charset=utf-8");
       res.writeHead(200);
-      res.end(ADMIN_CONSOLE_HTML);
+      res.end(adminHtml);
       return;
     }
 
@@ -405,21 +447,24 @@ function createBandwidthHubServer({
 
     if (req.method === "GET" && (url.pathname === "/healthz" || url.pathname === "/readyz")) {
       res.writeHead(200);
-      res.end(JSON.stringify({ status: "ok", service: "bandwidthhub-control-plane", relay: relay.getStats(), adminConfigured: Boolean(configuredAdminToken), correlationId }));
+      res.end(JSON.stringify({ status: "ok", service: "bandwidthhub-control-plane", relay: relay.getStats(), ownerGoogleAuthEnabled: true, correlationId }));
       return;
     }
 
     if (req.method === "GET" && url.pathname === "/api/v1/relay/stats") {
       res.writeHead(200);
-      res.end(JSON.stringify({ ...relay.getStats(), adminConfigured: Boolean(configuredAdminToken), correlationId }));
+      res.end(JSON.stringify({ ...relay.getStats(), ownerGoogleAuthEnabled: true, correlationId }));
       return;
     }
 
     if (req.method === "GET" && url.pathname === "/api/v1/admin/overview") {
-      if (!requireAdmin(req, res, correlationId)) return;
+      const admin = await requireAdmin(req, res, correlationId);
+      if (!admin) return;
       res.writeHead(200);
       res.end(
         JSON.stringify({
+          authenticatedEmail: admin.email,
+          authMethod: admin.method,
           stats: relay.getStats(),
           nodes: relay.listAdminNodes(),
           activity: relay.listRecentActivity(50),
@@ -431,7 +476,8 @@ function createBandwidthHubServer({
     }
 
     if (req.method === "GET" && url.pathname === "/api/v1/relay/nodes") {
-      if (!requireAdmin(req, res, correlationId)) return;
+      const admin = await requireAdmin(req, res, correlationId);
+      if (!admin) return;
       res.writeHead(200);
       res.end(JSON.stringify({ nodes: relay.listPublicNodes(), correlationId }));
       return;
@@ -458,7 +504,8 @@ function createBandwidthHubServer({
       }
 
       if (req.method === "POST" && url.pathname === "/api/v1/relay/fetch") {
-        if (!requireAdmin(req, res, correlationId)) return;
+        const admin = await requireAdmin(req, res, correlationId);
+        if (!admin) return;
 
         const targetUrl = String(json.targetUrl || "");
         const method = String(json.method || "GET").toUpperCase();
@@ -502,7 +549,8 @@ function createBandwidthHubServer({
       }
 
       if (req.method === "POST" && url.pathname === "/api/v1/jobs") {
-        if (!requireAdmin(req, res, correlationId)) return;
+        const admin = await requireAdmin(req, res, correlationId);
+        if (!admin) return;
         const role = req.headers["x-actor-role"] || "READ_ONLY";
         if (!hasPermission(role, "jobs:write")) {
           res.writeHead(403);
@@ -520,7 +568,7 @@ function createBandwidthHubServer({
         };
         jobs.set(jobId, job);
         audit.record({
-          actorUserId: req.headers["x-actor-id"] || "unknown",
+          actorUserId: req.headers["x-actor-id"] || admin.email,
           actorRole: role,
           action: "JOB_CREATED",
           targetType: "business_job",
@@ -532,14 +580,16 @@ function createBandwidthHubServer({
       }
 
       if (req.method === "GET" && url.pathname === "/api/v1/jobs") {
-        if (!requireAdmin(req, res, correlationId)) return;
+        const admin = await requireAdmin(req, res, correlationId);
+        if (!admin) return;
         res.writeHead(200);
         res.end(JSON.stringify({ items: Array.from(jobs.values()), correlationId }));
         return;
       }
 
       if (req.method === "POST" && url.pathname === "/api/v1/api-keys") {
-        if (!requireAdmin(req, res, correlationId)) return;
+        const admin = await requireAdmin(req, res, correlationId);
+        if (!admin) return;
         const rawKey = `bh_live_${crypto.randomBytes(24).toString("hex")}`;
         const keyId = crypto.randomUUID();
         apiKeys.set(keyId, {
@@ -569,15 +619,15 @@ function createBandwidthHubServer({
     }
   });
 
-  return { server, relay, metering, audit, evaluateJobRequest, selectEligibleNode };
+  return { server, relay, metering, audit, adminAuth, evaluateJobRequest, selectEligibleNode };
 }
 
 if (require.main === module) {
   const port = Number(process.env.PORT || 4000);
-  const { server } = createBandwidthHubServer();
+  const { server, adminAuth } = createBandwidthHubServer();
   server.listen(port, "0.0.0.0", () => {
     console.log(`BandwidthHub Control Plane & Live Relay listening on port ${port}`);
-    console.log(`Admin Panel: /admin (protected by ADMIN_TOKEN env var: ${process.env.ADMIN_TOKEN ? "CONFIGURED" : "NOT SET - LOCKED"})`);
+    console.log(`Admin Panel: /admin (Google Sign-In locked to: ${adminAuth.adminEmail})`);
   });
 }
 

@@ -134,22 +134,44 @@ function getJson(port, path, extraHeaders = {}) {
   });
 }
 
-test("Admin & relay APIs fail closed when ADMIN_TOKEN is unset", { timeout: 5000 }, async (t) => {
-  const { server } = createBandwidthHubServer({ forwardTimeoutMs: 2000, adminToken: "" });
+test("Admin Panel strictly locks access to verified king.khan648k@gmail.com Google ID token", { timeout: 6000 }, async (t) => {
+  const futureExp = Math.floor(Date.now() / 1000) + 3600;
+  const pastExp = Math.floor(Date.now() / 1000) - 60;
+  const clientId = "176297897882-lc1499tncf5g2o0ij939j5g713tdoh1p.apps.googleusercontent.com";
+  const makeFakeJwt = (tag) => `eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.${tag}_sig_padding_value_123456`;
+
+  const tokens = {
+    [makeFakeJwt("owner")]: { aud: clientId, iss: "https://accounts.google.com", exp: String(futureExp), email: "king.khan648k@gmail.com", email_verified: "true" },
+    [makeFakeJwt("other")]: { aud: clientId, iss: "https://accounts.google.com", exp: String(futureExp), email: "stranger@gmail.com", email_verified: "true" },
+    [makeFakeJwt("unverified")]: { aud: clientId, iss: "https://accounts.google.com", exp: String(futureExp), email: "king.khan648k@gmail.com", email_verified: "false" },
+    [makeFakeJwt("wrongaud")]: { aud: "other-app.apps.googleusercontent.com", iss: "https://accounts.google.com", exp: String(futureExp), email: "king.khan648k@gmail.com", email_verified: "true" },
+    [makeFakeJwt("expired")]: { aud: clientId, iss: "https://accounts.google.com", exp: String(pastExp), email: "king.khan648k@gmail.com", email_verified: "true" },
+  };
+
+  const { server } = createBandwidthHubServer({
+    forwardTimeoutMs: 2000,
+    adminToken: "",
+    tokenInfoFetcher: async (tok) => tokens[tok] || null,
+  });
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
   t.after(() => { server.closeAllConnections?.(); server.close(); });
   const port = server.address().port;
 
-  const stats = await getJson(port, "/api/v1/relay/stats");
-  assert.equal(stats.status, 200);
-  assert.equal(stats.body.adminConfigured, false);
-
-  const overview = await getJson(port, "/api/v1/admin/overview");
-  assert.equal(overview.status, 503);
-  assert.equal(overview.body.error, "ADMIN_TOKEN_NOT_CONFIGURED");
-
-  const fetchRes = await postJson(port, "/api/v1/relay/fetch", { targetUrl: "https://httpbin.org/ip" });
-  assert.equal(fetchRes.status, 503);
+  // Missing auth -> 401
+  assert.equal((await getJson(port, "/api/v1/admin/overview")).status, 401);
+  // Different Gmail -> 403
+  assert.equal((await getJson(port, "/api/v1/admin/overview", { authorization: `Bearer ${makeFakeJwt("other")}` })).status, 403);
+  // Unverified email -> 403
+  assert.equal((await getJson(port, "/api/v1/admin/overview", { authorization: `Bearer ${makeFakeJwt("unverified")}` })).status, 403);
+  // Wrong audience -> 401
+  assert.equal((await getJson(port, "/api/v1/admin/overview", { authorization: `Bearer ${makeFakeJwt("wrongaud")}` })).status, 401);
+  // Expired -> 401
+  assert.equal((await getJson(port, "/api/v1/admin/overview", { authorization: `Bearer ${makeFakeJwt("expired")}` })).status, 401);
+  // Verified owner -> 200!
+  const okRes = await getJson(port, "/api/v1/admin/overview", { authorization: `Bearer ${makeFakeJwt("owner")}` });
+  assert.equal(okRes.status, 200);
+  assert.equal(okRes.body.authenticatedEmail, "king.khan648k@gmail.com");
+  assert.equal(okRes.body.authMethod, "GOOGLE_ID_TOKEN");
 });
 
 test("RelayHub enforces ADMIN_TOKEN, allowlist/SSRF, consent gating, forwards, logs buyer/provider activity, and cleans up on disconnect", { timeout: 8000 }, async (t) => {
