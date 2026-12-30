@@ -146,6 +146,14 @@ class RelayHub {
     this.pending = new Map(); // requestId -> { resolve, reject, timer, nodeId, startedAt, url }
     this.totalForwardedRequests = 0;
     this.totalForwardedBytes = 0;
+    this.recentActivity = []; // newest first, capped at 100 entries
+  }
+
+  recordActivity(entry) {
+    this.recentActivity.unshift(entry);
+    if (this.recentActivity.length > 100) {
+      this.recentActivity.length = 100;
+    }
   }
 
   handleUpgrade(req, socket) {
@@ -266,19 +274,45 @@ class RelayHub {
       eligible: n.consentActive && n.sharingEnabled && !n.revoked && n.connectionState === "ONLINE" && n.healthStatus === "HEALTHY",
       networkType: n.networkType,
       region: n.region,
+      todayBytes: n.todayBytes,
       remainingCapBytes: Math.max(0, n.dailyCapBytes - n.todayBytes),
       forwardedRequests: n.forwardedRequests,
       lastHeartbeatAt: n.lastHeartbeatAt,
     }));
   }
 
+  listAdminNodes() {
+    return Array.from(this.nodes.values()).map((n) => ({
+      nodeId: n.id,
+      opaqueUserKey: n.opaqueUserKey,
+      connectionState: n.connectionState,
+      eligible: n.consentActive && n.sharingEnabled && !n.revoked && n.connectionState === "ONLINE" && n.healthStatus === "HEALTHY",
+      consentActive: n.consentActive,
+      sharingEnabled: n.sharingEnabled,
+      revoked: n.revoked,
+      networkType: n.networkType,
+      region: n.region,
+      dailyCapBytes: n.dailyCapBytes,
+      todayBytes: n.todayBytes,
+      remainingCapBytes: Math.max(0, n.dailyCapBytes - n.todayBytes),
+      forwardedRequests: n.forwardedRequests,
+      lastHeartbeatAt: n.lastHeartbeatAt,
+    }));
+  }
+
+  listRecentActivity(limit = 50) {
+    return this.recentActivity.slice(0, Math.max(1, Math.min(100, limit)));
+  }
+
   getStats() {
     const publicNodes = this.listPublicNodes();
+    const buyers = new Set(this.recentActivity.map((a) => a.buyerOrgId).filter(Boolean));
     return {
       connectedNodes: publicNodes.length,
       eligibleNodes: publicNodes.filter((n) => n.eligible).length,
       totalForwardedRequests: this.totalForwardedRequests,
       totalForwardedBytes: this.totalForwardedBytes,
+      activeBuyersSeen: buyers.size,
       defaultAllowlist: DEFAULT_ALLOWLIST,
     };
   }
@@ -324,7 +358,30 @@ class RelayHub {
     });
 
     const durationMs = Date.now() - startedAt;
+    const targetHost = (() => {
+      try { return new URL(targetUrl).hostname; } catch { return "unknown"; }
+    })();
+
     if (response.error) {
+      this.recordActivity({
+        requestId,
+        timestamp: new Date().toISOString(),
+        buyerOrgId: organizationId,
+        jobId,
+        providerNodeId: node.id,
+        providerOpaqueUserKey: node.opaqueUserKey,
+        region: node.region,
+        networkType: node.networkType,
+        method,
+        targetHost,
+        statusCode: 0,
+        ingressBytes: 0,
+        egressBytes: 0,
+        totalBytes: 0,
+        durationMs,
+        outcome: "ERROR",
+        error: String(response.error).slice(0, 140),
+      });
       const nodeErr = new Error(String(response.error));
       nodeErr.code = "NODE_FORWARD_ERROR";
       nodeErr.httpStatus = 502;
@@ -339,6 +396,25 @@ class RelayHub {
     node.forwardedRequests += 1;
     this.totalForwardedRequests += 1;
     this.totalForwardedBytes += totalBytes;
+
+    this.recordActivity({
+      requestId,
+      timestamp: new Date().toISOString(),
+      buyerOrgId: organizationId,
+      jobId,
+      providerNodeId: node.id,
+      providerOpaqueUserKey: node.opaqueUserKey,
+      region: node.region,
+      networkType: node.networkType,
+      method,
+      targetHost,
+      statusCode: Number(response.statusCode || 0),
+      ingressBytes,
+      egressBytes,
+      totalBytes,
+      durationMs,
+      outcome: "OK",
+    });
 
     let ledgerResult = null;
     if (this.metering && totalBytes > 0) {
@@ -360,12 +436,13 @@ class RelayHub {
         action: "RELAY_FORWARD_COMPLETED",
         targetType: "provider_node",
         targetId: node.id,
-        reason: `${method} ${new URL(targetUrl).hostname} (${totalBytes} bytes)`,
+        reason: `${method} ${targetHost} (${totalBytes} bytes)`,
       });
     }
 
     return {
       requestId,
+      buyerOrgId: organizationId,
       proxiedViaNodeId: node.id,
       region: node.region,
       networkType: node.networkType,

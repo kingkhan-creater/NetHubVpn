@@ -136,30 +136,25 @@ class ProviderGatewayService : Service() {
                 }
 
                 repo.updateSharingState(enabled = true, status = SharingSessionStatus.ACTIVE, networkType = netType)
-                val relayUrl = prefs?.relayServerUrl.orEmpty()
-                if (relayUrl.isNotBlank()) {
-                    relayClient?.sync(
-                        rawRelayUrl = relayUrl,
-                        snapshot = RelayNodeSnapshot(
-                            nodeId = repo.currentDeviceId(),
-                            userId = uid,
-                            consentActive = hasConsent,
-                            sharingEnabled = config.sharingEnabled,
-                            revoked = currentDevice?.revoked == true,
-                            networkType = netType,
-                            region = profile?.country?.ifBlank { "Global" } ?: "Global",
-                            dailyCapBytes = config.dailyCapMb * 1024L * 1024L,
-                            todayBytes = todayUsedBytes,
-                        )
+                val relayUrl = prefs?.relayServerUrl?.takeIf { it.isNotBlank() }
+                    ?: RelayWebSocketClient.DEFAULT_RELAY_URL
+                relayClient?.sync(
+                    rawRelayUrl = relayUrl,
+                    snapshot = RelayNodeSnapshot(
+                        nodeId = repo.currentDeviceId(),
+                        userId = uid,
+                        consentActive = hasConsent,
+                        sharingEnabled = config.sharingEnabled,
+                        revoked = currentDevice?.revoked == true,
+                        networkType = netType,
+                        region = profile?.country?.ifBlank { "Global" } ?: "Global",
+                        dailyCapBytes = config.dailyCapMb * 1024L * 1024L,
+                        todayBytes = todayUsedBytes,
                     )
-                    updateNotification(
-                        "${latestRelayLabel ?: "Connecting to relay…"} • $netType • Tap Stop to pause"
-                    )
-                } else {
-                    relayClient?.disconnect()
-                    latestRelayLabel = null
-                    updateNotification("Node ACTIVE on $netType • Set Relay URL in Sharing Settings for live tests")
-                }
+                )
+                updateNotification(
+                    "${latestRelayLabel ?: "Connecting to relay…"} • $netType • Tap Stop to pause"
+                )
                 delay(HEARTBEAT_INTERVAL_MS)
             }
         }

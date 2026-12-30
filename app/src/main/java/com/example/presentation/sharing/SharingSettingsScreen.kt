@@ -190,17 +190,17 @@ fun SharingSettingsScreen(
             }
 
             SectionCard {
-                Text("Live Relay Gateway (Prototype Allowlist-Only)", style = MaterialTheme.typography.titleMedium)
+                Text("Live Relay Gateway (Auto-Connected)", style = MaterialTheme.typography.titleMedium)
                 Text(
-                    text = "Optional: paste your relay WebSocket URL (e.g. wss://your-tunnel.trycloudflare.com/ws/node) to test real allowlisted HTTPS forwarding (example.com, httpbin.org, jsonplaceholder.typicode.com). Release builds require wss:// (TLS).",
+                    text = "Automatic setup: users do not need to type anything. When consent is accepted and sharing is ON, the app connects automatically to the BandwidthHub relay (allowlist-only HTTPS: example.com, httpbin.org, jsonplaceholder.typicode.com).",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 OutlinedTextField(
                     value = relayUrlInput,
                     onValueChange = { relayUrlInput = it },
-                    label = { Text("Relay WebSocket URL") },
-                    placeholder = { Text("wss://example-tunnel/ws/node") },
+                    label = { Text("Relay WebSocket URL (Optional Override)") },
+                    placeholder = { Text(com.example.service.RelayWebSocketClient.DEFAULT_RELAY_URL) },
                     singleLine = true,
                     modifier = Modifier
                         .fillMaxWidth()
@@ -212,15 +212,15 @@ fun SharingSettingsScreen(
                 ) {
                     OutlinedButton(
                         onClick = {
-                            relayUrlInput = ""
+                            relayUrlInput = com.example.service.RelayWebSocketClient.DEFAULT_RELAY_URL
                             onSaveRelayServerUrl("")
                         },
-                        enabled = !busy && (relayUrlInput.isNotBlank() || relayServerUrl.isNotBlank()),
+                        enabled = !busy,
                         modifier = Modifier
                             .weight(1f)
                             .testTag("clear_relay_url_button")
                     ) {
-                        Text("Clear")
+                        Text("Reset Default")
                     }
                     Button(
                         onClick = { onSaveRelayServerUrl(relayUrlInput) },
@@ -229,7 +229,7 @@ fun SharingSettingsScreen(
                             .weight(1f)
                             .testTag("save_relay_url_button")
                     ) {
-                        Text("Save Relay URL")
+                        Text("Save URL")
                     }
                 }
             }

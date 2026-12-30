@@ -2,6 +2,7 @@ package com.example.data.remote
 
 import android.content.Context
 import android.os.Build
+import com.example.BuildConfig
 import com.example.R
 import com.example.data.local.BandwidthHubDatabase
 import com.example.data.local.CachedSharingSettingsEntity
@@ -269,16 +270,20 @@ class BandwidthHubRepository(
             }
 
             val deviceRef = userRef.collection("devices").document(deviceId)
-            if (!deviceRef.get().await().exists()) {
+            val currentAppVersion = BuildConfig.VERSION_NAME
+            val currentAgentVersion = "${BuildConfig.VERSION_NAME}-proto"
+            val currentOsVersion = "Android ${Build.VERSION.RELEASE}"
+            val deviceSnap = deviceRef.get().await()
+            if (!deviceSnap.exists()) {
                 val deviceName = "${Build.MANUFACTURER} ${Build.MODEL}".trim().take(100)
                 deviceRef.set(
                     mapOf(
                         "userId" to uid,
                         "deviceName" to deviceName.ifBlank { "Android Device" },
                         "connectionState" to DeviceConnectionState.OFFLINE.name,
-                        "agentVersion" to "1.0.0-proto",
-                        "osVersion" to "Android ${Build.VERSION.RELEASE}",
-                        "appVersion" to "1.0.0",
+                        "agentVersion" to currentAgentVersion,
+                        "osVersion" to currentOsVersion,
+                        "appVersion" to currentAppVersion,
                         "networkType" to "Wi-Fi",
                         "healthStatus" to DeviceHealthStatus.HEALTHY.name,
                         "deviceCapMb" to 2048L,
@@ -297,6 +302,20 @@ class BandwidthHubRepository(
                     title = "Device Node Registered",
                     body = "$deviceName was registered with sharing OFF by default."
                 )
+            } else if (deviceSnap.getBoolean("revoked") != true) {
+                val storedApp = deviceSnap.getString("appVersion")
+                val storedAgent = deviceSnap.getString("agentVersion")
+                val storedOs = deviceSnap.getString("osVersion")
+                if (storedApp != currentAppVersion || storedAgent != currentAgentVersion || storedOs != currentOsVersion) {
+                    deviceRef.update(
+                        mapOf(
+                            "agentVersion" to currentAgentVersion,
+                            "appVersion" to currentAppVersion,
+                            "osVersion" to currentOsVersion,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    ).await()
+                }
             }
             Result.success(Unit)
         } catch (e: CancellationException) {

@@ -7,6 +7,7 @@ import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.example.service.RelayWebSocketClient
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 
@@ -29,7 +30,7 @@ data class UserAppPreferences(
     val pushAlertsEnabled: Boolean = true,
     val adPersonalizationConsent: Boolean = false,
     val diagnosticsSharingEnabled: Boolean = false,
-    val relayServerUrl: String = "",
+    val relayServerUrl: String = RelayWebSocketClient.DEFAULT_RELAY_URL,
 )
 
 class UserPreferencesDataStore(private val context: Context) {
@@ -51,7 +52,7 @@ class UserPreferencesDataStore(private val context: Context) {
             pushAlertsEnabled = prefs[Keys.PUSH_ALERTS_ENABLED] ?: true,
             adPersonalizationConsent = prefs[Keys.AD_PERSONALIZATION_CONSENT] ?: false,
             diagnosticsSharingEnabled = prefs[Keys.DIAGNOSTICS_SHARING_ENABLED] ?: false,
-            relayServerUrl = prefs[Keys.RELAY_SERVER_URL] ?: "",
+            relayServerUrl = prefs[Keys.RELAY_SERVER_URL]?.takeIf { it.isNotBlank() } ?: RelayWebSocketClient.DEFAULT_RELAY_URL,
         )
     }
 

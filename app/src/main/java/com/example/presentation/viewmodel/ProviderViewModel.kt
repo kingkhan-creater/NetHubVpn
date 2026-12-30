@@ -252,9 +252,10 @@ class ProviderViewModel(
     fun saveRelayServerUrl(rawUrl: String) {
         val trimmed = rawUrl.trim()
         if (trimmed.isEmpty()) {
+            val defaultUrl = com.example.service.RelayWebSocketClient.DEFAULT_RELAY_URL
             viewModelScope.launch {
-                prefsStore.setRelayServerUrl("")
-                _feedback.value = ActionFeedback("Relay gateway URL cleared. Live forwarding disabled.")
+                prefsStore.setRelayServerUrl(defaultUrl)
+                _feedback.value = ActionFeedback("Relay reset to default: $defaultUrl")
             }
             return
         }

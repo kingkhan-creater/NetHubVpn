@@ -286,6 +286,7 @@ class RelayWebSocketClient(
     }
 
     companion object {
+        const val DEFAULT_RELAY_URL: String = "wss://nethubvpn.onrender.com/ws/node"
         val ALLOWED_DOMAINS: Set<String> = setOf(
             "example.com",
             "httpbin.org",

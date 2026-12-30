@@ -7,6 +7,8 @@ const crypto = require("node:crypto");
 const http = require("node:http");
 const { createBandwidthHubServer } = require("../src/server");
 
+const TEST_ADMIN_TOKEN = "test_admin_secret_987654";
+
 function encodeClientFrame(text) {
   const payload = Buffer.from(text, "utf8");
   const maskKey = crypto.randomBytes(4);
@@ -93,7 +95,7 @@ function connectRawWsNode(port, onJsonMessage) {
   });
 }
 
-function postJson(port, path, body) {
+function postJson(port, path, body, extraHeaders = {}) {
   return new Promise((resolve, reject) => {
     const data = JSON.stringify(body);
     const req = http.request(
@@ -107,6 +109,7 @@ function postJson(port, path, body) {
           "content-type": "application/json",
           "content-length": Buffer.byteLength(data),
           connection: "close",
+          ...extraHeaders,
         },
       },
       (res) => {
@@ -121,9 +124,9 @@ function postJson(port, path, body) {
   });
 }
 
-function getJson(port, path) {
+function getJson(port, path, extraHeaders = {}) {
   return new Promise((resolve, reject) => {
-    http.get({ host: "127.0.0.1", port, path, agent: false, headers: { connection: "close" } }, (res) => {
+    http.get({ host: "127.0.0.1", port, path, agent: false, headers: { connection: "close", ...extraHeaders } }, (res) => {
       let raw = "";
       res.on("data", (c) => { raw += c; });
       res.on("end", () => resolve({ status: res.statusCode, body: JSON.parse(raw) }));
@@ -131,26 +134,56 @@ function getJson(port, path) {
   });
 }
 
-test("RelayHub enforces allowlist/SSRF, consent gating, forwards, settles bytes, and cleans up on disconnect", { timeout: 8000 }, async (t) => {
-  const { server } = createBandwidthHubServer({ forwardTimeoutMs: 3000 });
+test("Admin & relay APIs fail closed when ADMIN_TOKEN is unset", { timeout: 5000 }, async (t) => {
+  const { server } = createBandwidthHubServer({ forwardTimeoutMs: 2000, adminToken: "" });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => { server.closeAllConnections?.(); server.close(); });
+  const port = server.address().port;
+
+  const stats = await getJson(port, "/api/v1/relay/stats");
+  assert.equal(stats.status, 200);
+  assert.equal(stats.body.adminConfigured, false);
+
+  const overview = await getJson(port, "/api/v1/admin/overview");
+  assert.equal(overview.status, 503);
+  assert.equal(overview.body.error, "ADMIN_TOKEN_NOT_CONFIGURED");
+
+  const fetchRes = await postJson(port, "/api/v1/relay/fetch", { targetUrl: "https://httpbin.org/ip" });
+  assert.equal(fetchRes.status, 503);
+});
+
+test("RelayHub enforces ADMIN_TOKEN, allowlist/SSRF, consent gating, forwards, logs buyer/provider activity, and cleans up on disconnect", { timeout: 8000 }, async (t) => {
+  const { server, metering } = createBandwidthHubServer({ forwardTimeoutMs: 3000, adminToken: TEST_ADMIN_TOKEN });
+  metering.setOrgBalance("buyer_acme_corp", 50_000);
+  const openSockets = [];
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
   t.after(() => {
+    for (const s of openSockets) s.destroy();
     server.closeAllConnections?.();
     server.close();
   });
   const port = server.address().port;
+  const auth = { "x-admin-token": TEST_ADMIN_TOKEN };
 
-  // 1) Block private IP / SSRF targets even with no nodes
-  const ssrfRes = await postJson(port, "/api/v1/relay/fetch", { targetUrl: "https://127.0.0.1/secret" });
+  // 0) Unauthorized requests blocked
+  const noAuthOverview = await getJson(port, "/api/v1/admin/overview");
+  assert.equal(noAuthOverview.status, 401);
+  const badAuthNodes = await getJson(port, "/api/v1/relay/nodes", { "x-admin-token": "wrong" });
+  assert.equal(badAuthNodes.status, 401);
+  const noAuthFetch = await postJson(port, "/api/v1/relay/fetch", { targetUrl: "https://httpbin.org/ip" });
+  assert.equal(noAuthFetch.status, 401);
+
+  // 1) Block private IP / SSRF targets even with valid admin token
+  const ssrfRes = await postJson(port, "/api/v1/relay/fetch", { targetUrl: "https://127.0.0.1/secret" }, auth);
   assert.equal(ssrfRes.status, 403);
 
   // 2) Block non-allowlisted domain
-  const blockedDomain = await postJson(port, "/api/v1/relay/fetch", { targetUrl: "https://evil.example.org/data" });
+  const blockedDomain = await postJson(port, "/api/v1/relay/fetch", { targetUrl: "https://evil.example.org/data" }, auth);
   assert.equal(blockedDomain.status, 403);
 
   // 3) Connect unconsented/paused node -> still 503 NO_ELIGIBLE_NODE
-  const pausedMessages = [];
-  const pausedNode = await connectRawWsNode(port, (msg) => pausedMessages.push(msg));
+  const pausedNode = await connectRawWsNode(port, () => {});
+  openSockets.push(pausedNode.socket);
   pausedNode.send({
     type: "REGISTER",
     nodeId: "node_paused_1",
@@ -162,12 +195,12 @@ test("RelayHub enforces allowlist/SSRF, consent gating, forwards, settles bytes,
     region: "PK",
   });
   await new Promise((r) => setTimeout(r, 50));
-  const pausedFetch = await postJson(port, "/api/v1/relay/fetch", { targetUrl: "https://httpbin.org/ip" });
+  const pausedFetch = await postJson(port, "/api/v1/relay/fetch", { targetUrl: "https://httpbin.org/ip" }, auth);
   assert.equal(pausedFetch.status, 503);
   assert.equal(pausedFetch.body.error, "NO_ELIGIBLE_NODE");
   await pausedNode.close();
 
-  // 4) Connect consented ONLINE node -> forwards request & settles real bytes
+  // 4) Connect consented ONLINE node -> forwards request, settles bytes, and records buyer->provider activity
   let activeNode;
   activeNode = await connectRawWsNode(port, (msg) => {
     if (msg.type === "FORWARD_REQUEST") {
@@ -181,6 +214,7 @@ test("RelayHub enforces allowlist/SSRF, consent gating, forwards, settles bytes,
       });
     }
   });
+  openSockets.push(activeNode.socket);
   activeNode.send({
     type: "REGISTER",
     nodeId: "node_live_1",
@@ -193,24 +227,40 @@ test("RelayHub enforces allowlist/SSRF, consent gating, forwards, settles bytes,
   });
   await new Promise((r) => setTimeout(r, 50));
 
-  const nodesRes = await getJson(port, "/api/v1/relay/nodes");
+  const nodesRes = await getJson(port, "/api/v1/relay/nodes", auth);
   assert.equal(nodesRes.status, 200);
   assert.equal(nodesRes.body.nodes.length, 1);
   assert.equal(nodesRes.body.nodes[0].eligible, true);
   assert.equal(nodesRes.body.nodes[0].userId, undefined); // No provider PII exposed
 
-  const fetchRes = await postJson(port, "/api/v1/relay/fetch", { targetUrl: "https://httpbin.org/ip" });
+  const fetchRes = await postJson(
+    port,
+    "/api/v1/relay/fetch",
+    { targetUrl: "https://httpbin.org/ip", organizationId: "buyer_acme_corp" },
+    auth
+  );
   assert.equal(fetchRes.status, 200);
+  assert.equal(fetchRes.body.buyerOrgId, "buyer_acme_corp");
   assert.equal(fetchRes.body.proxiedViaNodeId, "node_live_1");
   assert.equal(fetchRes.body.statusCode, 200);
   assert.equal(fetchRes.body.totalBytes, 1046);
   assert.equal(fetchRes.body.settled, true);
-  assert.equal(fetchRes.body.bodyPreview, '{"origin":"203.0.113.42"}');
+
+  // Admin overview shows who took (buyer_acme_corp) and who gave (node_live_1)
+  const overview = await getJson(port, "/api/v1/admin/overview", auth);
+  assert.equal(overview.status, 200);
+  assert.equal(overview.body.stats.activeBuyersSeen, 1);
+  assert.equal(overview.body.nodes.length, 1);
+  assert.equal(overview.body.nodes[0].userId, undefined);
+  assert.equal(overview.body.activity.length, 1);
+  assert.equal(overview.body.activity[0].buyerOrgId, "buyer_acme_corp");
+  assert.equal(overview.body.activity[0].providerNodeId, "node_live_1");
+  assert.equal(overview.body.activity[0].targetHost, "httpbin.org");
 
   // 5) Disconnect immediately removes node from eligibility
   await activeNode.close();
   await new Promise((r) => setTimeout(r, 50));
-  const afterClose = await postJson(port, "/api/v1/relay/fetch", { targetUrl: "https://httpbin.org/ip" });
+  const afterClose = await postJson(port, "/api/v1/relay/fetch", { targetUrl: "https://httpbin.org/ip" }, auth);
   assert.equal(afterClose.status, 503);
   assert.equal(afterClose.body.error, "NO_ELIGIBLE_NODE");
 });
