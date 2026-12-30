@@ -25,8 +25,18 @@ jobs:
         run: |
           if [ ! -f app/google-services.json ]; then
             if [ -n "$GOOGLE_SERVICES_JSON_BASE64" ]; then
-              printf '%s' "$GOOGLE_SERVICES_JSON_BASE64" | tr -d '[:space:]' | base64 --decode > app/google-services.json
-              echo "Restored app/google-services.json from GOOGLE_SERVICES_JSON_BASE64 secret."
+              TRIMMED="$(printf '%s' "$GOOGLE_SERVICES_JSON_BASE64" | sed -e 's/^[[:space:]]*//')"
+              if [ "${TRIMMED#\{}" != "$TRIMMED" ]; then
+                printf '%s\n' "$GOOGLE_SERVICES_JSON_BASE64" > app/google-services.json
+                echo "Restored app/google-services.json directly from raw JSON secret."
+              else
+                printf '%s' "$GOOGLE_SERVICES_JSON_BASE64" | tr -d '[:space:]' | base64 --decode > app/google-services.json
+                echo "Restored app/google-services.json from base64 secret."
+              fi
+              python3 -m json.tool app/google-services.json >/dev/null || {
+                echo "::error::GOOGLE_SERVICES_JSON_BASE64 did not produce valid JSON."
+                exit 1
+              }
             else
               echo "::error::app/google-services.json is missing from the repo. Restore it on GitHub or add GOOGLE_SERVICES_JSON_BASE64 secret."
               exit 1
