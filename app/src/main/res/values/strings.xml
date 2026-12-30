@@ -1,3 +1,4 @@
 <resources>
     <string name="app_name">BandwidthHub</string>
+    <string name="google_web_client_id_fallback" translatable="false">176297897882-lc1499tncf5g2o0ij939j5g713tdoh1p.apps.googleusercontent.com</string>
 </resources>
